@@ -192,6 +192,7 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
         if (juce::Base64::convertFromBase64(mos, sramB64) && mos.getDataSize() == openan1x::AN1xBoard::kSramSize) {
             std::lock_guard<std::mutex> lock(boardMutex_);
             board_.loadSram(static_cast<const uint8_t*>(mos.getData()), mos.getDataSize());
+            editRotaryPos_ = 0;
             if (board_.isRomLoaded()) {
                 board_.reset(true); // preserve restored NVRAM
                 board_.bootToReady(265000);
@@ -280,6 +281,7 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.loadRom(bytes.data(), bytes.size())) return false;
+        editRotaryPos_ = 0;
         loadedRomPath_ = file.getFullPathName();
         if (persistPath) saveRomPathConfig(loadedRomPath_);
         // Boot AN1x OS v1.04 cleanly to Voice Play ('Relaxx 001')
@@ -435,6 +437,7 @@ void OpenAN1xProcessor::triggerFactoryReset() {
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.isRomLoaded()) return;
         board_.factoryReset();
+        editRotaryPos_ = 0;
         board_.bootToReady(265000);
         setToastLocked("Factory SRAM Restored (128 Voices)");
         refreshSnapshotLocked();
@@ -446,6 +449,7 @@ void OpenAN1xProcessor::triggerDiagnosticMode() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     if (!board_.isRomLoaded()) return;
     board_.bootDiagnosticMode();
+    editRotaryPos_ = 0;
     setToastLocked("Yamaha AN1x Diagnostic Test Mode (0 + - + +)");
     refreshSnapshotLocked();
 }
@@ -509,6 +513,10 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     };
     for (int i = 0; i < 8; ++i) {
         s.ledKnobGroup[size_t(i)] = s.romLoaded && board_.isLedLit(kGroupLeds[i]);
+    }
+    const int hwRotary = board_.getRotaryPosition();
+    if (board_.isRomLoaded() && hwRotary >= 0) {
+        editRotaryPos_ = hwRotary;
     }
     s.editRotaryPos = editRotaryPos_;
 

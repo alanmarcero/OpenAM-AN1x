@@ -46,11 +46,13 @@ struct Palette {
     static constexpr uint32_t kLedAmber      = 0xFFF3B14B;
 
     // Transreflective backlit sage-green Yamaha AN1x LCD
-    static constexpr uint32_t kLcdCtr        = 0xFFB2C9A2;
-    static constexpr uint32_t kLcdEdge       = 0xFF879F79;
-    static constexpr uint32_t kLcdInk        = 0xFF1A2916;
-    static constexpr uint32_t kLcdShadow     = 0x2E142110;
-    static constexpr uint32_t kLcdGhost      = 0x151A2815;
+    static constexpr uint32_t kLcdCtr         = 0xFFB8CFA2;
+    static constexpr uint32_t kLcdEdge        = 0xFF8AA379;
+    static constexpr uint32_t kLcdStandbyCtr  = 0xFF778A6E;
+    static constexpr uint32_t kLcdStandbyEdge = 0xFF5A6C53;
+    static constexpr uint32_t kLcdInk         = 0xFF1A2916;
+    static constexpr uint32_t kLcdShadow      = 0x2E142110;
+    static constexpr uint32_t kLcdGhost       = 0x151A2815;
 };
 
 juce::Font fontCondensed(float heightPx);

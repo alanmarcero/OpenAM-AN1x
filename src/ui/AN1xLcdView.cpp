@@ -135,8 +135,8 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
     const auto screen = frame.reduced(3.0f, 3.0f);
 
     // Authentic warm backlit sage-green Yamaha AN1x glass
-    const juce::Colour ctrCol  = juce::Colour(state_.romLoaded ? 0xFFB8CFA2 : 0xFF778A6E);
-    const juce::Colour edgeCol = juce::Colour(state_.romLoaded ? 0xFF8AA379 : 0xFF5A6C53);
+    const juce::Colour ctrCol  = juce::Colour(state_.romLoaded ? Palette::kLcdCtr : Palette::kLcdStandbyCtr);
+    const juce::Colour edgeCol = juce::Colour(state_.romLoaded ? Palette::kLcdEdge : Palette::kLcdStandbyEdge);
     juce::ColourGradient backlight(ctrCol, screen.getCentreX(), screen.getCentreY(),
                                    edgeCol, screen.getX(), screen.getY(), true);
     g.setGradientFill(backlight);
