@@ -32,7 +32,6 @@ juce::Rectangle<float> An1xKeyboard::getKeyRect(int note) const {
     const float h = float(getHeight());
     const float whiteW = w / float(kNumWhiteKeys);
 
-    // Count white keys preceding `note` from kLowestNote (C2 = 36)
     const int rel = note - kLowestNote;
     const int oct = rel / 12;
     const int pc  = rel % 12;
@@ -46,26 +45,24 @@ juce::Rectangle<float> An1xKeyboard::getKeyRect(int note) const {
         return { x0, 0.0f, x1 - x0, h };
     }
 
-    // Authentic Yamaha synth asymmetric black-key center offsets relative to boundary
-    // Boundary between whiteIdx and whiteIdx+1 is at (whiteIdx + 1) * whiteW
+    // Authentic Yamaha synth asymmetric black-key center offsets
     float shift = 0.0f;
     switch (pc) {
-        case 1:  shift = -0.09f; break; // C#
-        case 3:  shift = +0.09f; break; // D#
-        case 6:  shift = -0.10f; break; // F#
-        case 8:  shift =  0.00f; break; // G#
-        case 10: shift = +0.10f; break; // A#
+        case 1:  shift = -0.09f; break;
+        case 3:  shift =  0.09f; break;
+        case 6:  shift = -0.10f; break;
+        case 8:  shift =  0.00f; break;
+        case 10: shift =  0.10f; break;
         default: break;
     }
     const float blackW = whiteW * 0.62f;
-    const float blackH = h * 0.615f;
+    const float blackH = h * 0.61f;
     const float cx = (float(whiteIdx) + 1.0f + shift) * whiteW;
     return { cx - blackW * 0.5f, 0.0f, blackW, blackH };
 }
 
 int An1xKeyboard::hitTestNote(juce::Point<float> p) const {
     if (!getLocalBounds().toFloat().contains(p)) return -1;
-    // Black keys sit on top of white keys, test them first
     for (int n = kLowestNote; n <= kHighestNote; ++n) {
         if (isBlackKey(n) && getKeyRect(n).contains(p)) return n;
     }
@@ -76,7 +73,7 @@ int An1xKeyboard::hitTestNote(juce::Point<float> p) const {
 }
 
 float An1xKeyboard::velocityFromY(float y, bool isBlack) const {
-    const float maxH = isBlack ? (float(getHeight()) * 0.615f) : float(getHeight());
+    const float maxH = isBlack ? (float(getHeight()) * 0.61f) : float(getHeight());
     const float norm = std::clamp(y / std::max(1.0f, maxH), 0.0f, 1.0f);
     return std::clamp(0.45f + norm * 0.52f, 0.45f, 0.98f);
 }
@@ -85,77 +82,65 @@ void An1xKeyboard::paint(juce::Graphics& g) {
     const float w = float(getWidth());
     const float h = float(getHeight());
 
-    // Deep keybed shadow trough behind keys
+    // Deep recessed dark keybed shadow cavity
     g.fillAll(juce::Colour(0xFF070A10));
 
-    // Pre-query note-on state across all MIDI channels so DAW notes + mouse clicks both illuminate
     std::array<bool, 128> noteDown{};
     for (int n = kLowestNote; n <= kHighestNote; ++n) {
         noteDown[size_t(n)] = state_.isNoteOnForChannels(0xFFFF, n);
     }
 
-    // -------------------------------------------------------------------------
-    // Pass 1: Sculpted 3D Ivory-Alabaster White Keys
-    // -------------------------------------------------------------------------
+    // Pass 1: Authentic Yamaha warm ivory-white keys
     for (int n = kLowestNote; n <= kHighestNote; ++n) {
         if (isBlackKey(n)) continue;
 
-        auto r = getKeyRect(n);
+        const auto r = getKeyRect(n);
         const bool down  = noteDown[size_t(n)];
         const bool hover = (hoverNote_ == n && !down);
 
-        // 0.5px gap each side creates crisp 1px dark inter-key channel
-        auto k = r.withTrimmedLeft(0.5f).withTrimmedRight(0.5f).withTrimmedBottom(down ? 1.5f : 3.0f);
-        const float lipH = down ? 4.5f : 7.5f;
-        auto face = k.withTrimmedBottom(lipH);
-        auto lip  = k.withTop(face.getBottom());
+        const auto k = r.withTrimmedLeft(0.55f).withTrimmedRight(0.55f)
+                        .withTrimmedBottom(down ? 1.0f : 3.5f);
+        const float lipH = down ? 5.0f : 9.0f;
+        const auto face = k.withTrimmedBottom(lipH);
+        const auto lip  = k.withTop(face.getBottom());
 
-        // Top face gradient
-        if (down) {
-            juce::ColourGradient dg(juce::Colour(0xFFBBD8FA), face.getX(), face.getY(),
-                                    juce::Colour(0xFFD7E9FF), face.getX(), face.getBottom(), false);
-            dg.addColour(0.18, juce::Colour(0xFF9AC5F7));
-            g.setGradientFill(dg);
-        } else if (hover) {
-            juce::ColourGradient hg(juce::Colour(0xFFF0F6FF), face.getX(), face.getY(),
-                                    juce::Colour(0xFFE0ECFC), face.getX(), face.getBottom(), false);
-            g.setGradientFill(hg);
-        } else {
-            juce::ColourGradient wg(juce::Colour(0xFFF3F6FB), face.getX(), face.getY(),
-                                    juce::Colour(0xFFE4E9F2), face.getX(), face.getBottom(), false);
-            wg.addColour(0.12, juce::Colour(0xFFFAFBFE));
-            wg.addColour(0.75, juce::Colour(0xFFECEFF6));
-            g.setGradientFill(wg);
+        juce::ColourGradient keyGrad(juce::Colour(0xFFF4F4EF), face.getX(), face.getY(),
+                                     juce::Colour(0xFFE7E7E0), face.getX(), face.getBottom(), false);
+        keyGrad.addColour(0.14, juce::Colour(0xFFFAF9F5));
+        keyGrad.addColour(0.76, juce::Colour(0xFFEEEEEC));
+        if (hover) {
+            keyGrad = juce::ColourGradient(juce::Colour(0xFFF6F9FC), face.getX(), face.getY(),
+                                           juce::Colour(0xFFE7EFF7), face.getX(), face.getBottom(), false);
         }
-        g.fillRoundedRectangle(k, 2.5f);
+        if (down) {
+            keyGrad = juce::ColourGradient(juce::Colour(0xFFC8E9E0), face.getX(), face.getY(),
+                                           juce::Colour(0xFFDFEFEA), face.getX(), face.getBottom(), false);
+            keyGrad.addColour(0.22, juce::Colour(0xFFADDCD0));
+        }
+        g.setGradientFill(keyGrad);
+        g.fillRoundedRectangle(k, 2.2f);
 
-        // Front 3D chamfered key apron/lip
+        // Front 3D chamfered key apron
         juce::ColourGradient lipGrad(
-            down ? juce::Colour(0xFF6FA0DF) : juce::Colour(0xFFC2CBD9),
+            down ? juce::Colour(0xFF68B6A4) : juce::Colour(0xFFC8C8C0),
             lip.getX(), lip.getY(),
-            down ? juce::Colour(0xFF3E6BB0) : juce::Colour(0xFF8C97AA),
+            down ? juce::Colour(0xFF347669) : juce::Colour(0xFF969891),
             lip.getX(), lip.getBottom(), false);
         g.setGradientFill(lipGrad);
-        g.fillRoundedRectangle(lip.expanded(0.0f, 0.5f), 2.0f);
+        g.fillRoundedRectangle(lip.expanded(0.0f, 0.5f), 1.8f);
 
-        // Crisp specular nose edge between key face and front lip
-        g.setColour(down ? juce::Colour(Palette::kAccentCyan).withAlpha(0.75f)
-                         : juce::Colours::white.withAlpha(0.85f));
+        // Crisp nose specular line between playing surface and front apron
+        g.setColour(down ? juce::Colour(Palette::kBandTeal).withAlpha(0.75f)
+                         : juce::Colours::white.withAlpha(0.88f));
         g.drawHorizontalLine(int(face.getBottom()), face.getX() + 1.0f, face.getRight() - 1.0f);
 
-        // Subtle left-side edge highlight so adjacent white keys catch studio light
+        // Subtle left-side edge highlight
         g.setColour(juce::Colours::white.withAlpha(down ? 0.25f : 0.65f));
         g.drawVerticalLine(int(k.getX() + 0.5f), k.getY() + 2.0f, face.getBottom() - 1.0f);
 
-        // Luminous sapphire/cyan wash + depression side-wall shadows when pressed
         if (down) {
-            juce::ColourGradient glow(juce::Colour(Palette::kAccentBlue).withAlpha(0.42f), face.getX(), face.getY(),
-                                      juce::Colour(Palette::kAccentCyan).withAlpha(0.16f), face.getX(), face.getBottom(), false);
-            g.setGradientFill(glow);
-            g.fillRect(face);
-
-            // Side-wall ambient shadows cast by unpressed neighboring white keys
-            juce::ColourGradient leftSh(juce::Colours::black.withAlpha(0.26f), k.getX(), k.getCentreY(),
+            // Side-wall shadows cast by unpressed neighboring white keys
+            juce::ColourGradient leftSh(juce::Colours::black.withAlpha(0.28f), k.getX(), k.getCentreY(),
                                         juce::Colours::transparentBlack, k.getX() + 5.0f, k.getCentreY(), false);
             g.setGradientFill(leftSh);
             g.fillRect(k.withWidth(5.0f));
@@ -165,146 +150,137 @@ void An1xKeyboard::paint(juce::Graphics& g) {
             g.setGradientFill(rightSh);
             g.fillRect(k.withLeft(k.getRight() - 5.0f));
 
-            // Glowing electric-cyan indicator bar near bottom lip of pressed white key
-            auto pill = juce::Rectangle<float>(face.getCentreX() - face.getWidth() * 0.28f,
-                                               face.getBottom() - 5.8f,
-                                               face.getWidth() * 0.56f, 2.8f);
-            drawLedJewel(g, pill, juce::Colour(Palette::kAccentCyan), true, 0.95f);
+            // Clean understated AN1x seafoam-teal active bar near key nose
+            g.setColour(juce::Colour(Palette::kBandTeal));
+            g.fillRoundedRectangle(face.getCentreX() - face.getWidth() * 0.24f,
+                                   face.getBottom() - 5.0f,
+                                   face.getWidth() * 0.48f, 2.4f, 1.2f);
         }
 
-        // Subtle etched octave label cleanly above any pressed-key indicator pill
+        // Subtle etched octave mark on every C
         if ((n % 12) == 0) {
-            int octNum = (n / 12) - 1;
-            g.setColour(down ? juce::Colour(0xFF0E2B57) : juce::Colour(0xFF758298));
-            g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+            const int octNum = (n / 12) - 1;
+            g.setColour(down ? juce::Colour(0xFF15453C) : juce::Colour(0xFF83868A));
+            g.setFont(fontCondensed(8.8f));
             g.drawText("C" + juce::String(octNum),
-                       int(face.getX()), int(face.getBottom() - 21.0f),
+                       int(face.getX()), int(face.getBottom() - 20.0f),
                        int(face.getWidth()), 11, juce::Justification::centred);
         }
     }
 
-    // Continuous recessed ambient shadow cast across top of all white keys by crimson felt rail
+    // Continuous deep ambient shadow cast across top of white keys by overhanging blue brow
     {
-        juce::ColourGradient topShadow(juce::Colours::black.withAlpha(0.46f), 0.0f, 0.0f,
-                                       juce::Colours::transparentBlack, 0.0f, 13.0f, false);
+        juce::ColourGradient topShadow(juce::Colours::black.withAlpha(0.60f), 0.0f, 0.0f,
+                                       juce::Colours::transparentBlack, 0.0f, 15.0f, false);
         g.setGradientFill(topShadow);
-        g.fillRect(0.0f, 0.0f, w, 13.0f);
+        g.fillRect(0.0f, 0.0f, w, 15.0f);
     }
 
-    // -------------------------------------------------------------------------
-    // Pass 2: Sculpted 3D Glossy Ebony Black Keys
-    // -------------------------------------------------------------------------
+    // Pass 2: Sculpted glossy piano-black sharps
     for (int n = kLowestNote; n <= kHighestNote; ++n) {
         if (!isBlackKey(n)) continue;
 
-        auto r = getKeyRect(n);
+        const auto r = getKeyRect(n);
         const bool down  = noteDown[size_t(n)];
         const bool hover = (hoverNote_ == n && !down);
 
-        // Realistic soft cast drop-shadow onto white keys to right & bottom
-        const float shOffX = down ? 1.5f : 3.2f;
-        const float shOffY = down ? 2.0f : 4.5f;
-        g.setColour(juce::Colours::black.withAlpha(down ? 0.30f : 0.36f));
-        g.fillRoundedRectangle(r.translated(shOffX, shOffY), 3.0f);
-        g.setColour(juce::Colours::black.withAlpha(0.22f));
-        g.fillRoundedRectangle(r.translated(shOffX * 0.5f, shOffY * 0.5f), 2.5f);
+        // Soft studio cast drop shadow onto adjacent white keys
+        const float shOffX = down ? 1.4f : 3.2f;
+        const float shOffY = down ? 2.0f : 4.8f;
+        g.setColour(juce::Colours::black.withAlpha(down ? 0.28f : 0.36f));
+        g.fillRoundedRectangle(r.translated(shOffX, shOffY), 2.8f);
+        g.setColour(juce::Colours::black.withAlpha(0.20f));
+        g.fillRoundedRectangle(r.translated(shOffX * 0.5f, shOffY * 0.5f), 2.2f);
 
-        auto bk = down ? r.translated(0.0f, 1.5f) : r;
+        const auto bk = down ? r.translated(0.0f, 1.6f) : r;
 
-        // Outer molded ebony skirt (chamfered flanks)
-        juce::ColourGradient outerGrad(juce::Colour(0xFF232935), bk.getX(), bk.getY(),
-                                       juce::Colour(0xFF0A0D13), bk.getX(), bk.getBottom(), false);
+        // Outer molded glossy ebony skirt
+        juce::ColourGradient outerGrad(juce::Colour(0xFF20252E), bk.getX(), bk.getY(),
+                                       juce::Colour(0xFF080A0E), bk.getX(), bk.getBottom(), false);
         g.setGradientFill(outerGrad);
-        g.fillRoundedRectangle(bk, 2.8f);
+        g.fillRoundedRectangle(bk, 2.4f);
 
-        // Angled glossy front nose ramp catching studio overhead light
-        const float rampH = down ? 7.5f : 10.5f;
-        auto ramp = bk.reduced(1.5f, 1.0f).removeFromBottom(rampH);
+        // Angled glossy front nose ramp catching overhead light
+        const float rampH = down ? 8.0f : 12.0f;
+        const auto ramp = bk.reduced(1.4f, 1.0f).removeFromBottom(rampH);
         juce::ColourGradient rampGrad(
-            down ? juce::Colour(0xFF3378D8) : juce::Colour(0xFF424C60),
+            down ? juce::Colour(0xFF2B8E77) : juce::Colour(0xFF424956),
             ramp.getX(), ramp.getY(),
-            down ? juce::Colour(0xFF14356B) : juce::Colour(0xFF11151E),
+            down ? juce::Colour(0xFF133A32) : juce::Colour(0xFF10131A),
             ramp.getX(), ramp.getBottom(), false);
         g.setGradientFill(rampGrad);
-        g.fillRoundedRectangle(ramp, 2.0f);
+        g.fillRoundedRectangle(ramp, 1.8f);
 
-        // Raised tapered top playing surface
-        auto topCap = bk.reduced(2.4f, 0.0f).withTrimmedTop(1.0f).withTrimmedBottom(rampH + 0.5f);
+        // Tapered raised top playing surface
+        const auto topCap = bk.reduced(2.2f, 0.0f).withTrimmedTop(1.0f).withTrimmedBottom(rampH + 0.5f);
         juce::ColourGradient topGrad(
-            down  ? juce::Colour(0xFF284878) : (hover ? juce::Colour(0xFF3C4659) : juce::Colour(0xFF333B4B)),
+            down  ? juce::Colour(0xFF224F46) : (hover ? juce::Colour(0xFF39404D) : juce::Colour(0xFF2E3440)),
             topCap.getX(), topCap.getY(),
-            down  ? juce::Colour(0xFF14243D) : juce::Colour(0xFF161B24),
+            down  ? juce::Colour(0xFF122723) : juce::Colour(0xFF141820),
             topCap.getX(), topCap.getBottom(), false);
         g.setGradientFill(topGrad);
-        g.fillRoundedRectangle(topCap, 1.8f);
+        g.fillRoundedRectangle(topCap, 1.6f);
 
-        // Crisp left specular ridge & front bevel highlight
-        g.setColour(juce::Colours::white.withAlpha(down ? 0.22f : 0.16f));
+        // Crisp left specular ridge & front bevel catch-light
+        g.setColour(juce::Colours::white.withAlpha(down ? 0.22f : 0.18f));
         g.drawVerticalLine(int(topCap.getX() + 0.5f), topCap.getY() + 2.0f, topCap.getBottom() - 2.0f);
-        g.setColour(down ? juce::Colour(Palette::kAccentCyan).withAlpha(0.88f)
-                         : juce::Colours::white.withAlpha(0.24f));
+        g.setColour(down ? juce::Colour(Palette::kBandTeal).withAlpha(0.92f)
+                         : juce::Colours::white.withAlpha(0.28f));
         g.drawHorizontalLine(int(topCap.getBottom()), topCap.getX() + 1.0f, topCap.getRight() - 1.0f);
 
-        // Active glowing cyan accent bar on pressed black key
         if (down) {
-            auto led = juce::Rectangle<float>(topCap.getCentreX() - topCap.getWidth() * 0.30f,
-                                              topCap.getBottom() - 6.0f,
-                                              topCap.getWidth() * 0.60f, 2.8f);
-            drawLedJewel(g, led, juce::Colour(Palette::kAccentCyan), true, 0.95f);
+            g.setColour(juce::Colour(Palette::kBandTeal));
+            g.fillRoundedRectangle(topCap.getCentreX() - topCap.getWidth() * 0.28f,
+                                   topCap.getBottom() - 5.2f,
+                                   topCap.getWidth() * 0.56f, 2.2f, 1.0f);
         }
 
-        // Sharp outer border definition
-        g.setColour(juce::Colours::black.withAlpha(0.75f));
-        g.drawRoundedRectangle(bk, 2.8f, 0.85f);
+        g.setColour(juce::Colours::black.withAlpha(0.78f));
+        g.drawRoundedRectangle(bk, 2.4f, 0.85f);
     }
 
-    // Bottom subtle frame lip underneath entire keybed
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    // Subtle dark recess shadow along bottom lip of keybed
+    g.setColour(juce::Colours::black.withAlpha(0.62f));
     g.drawHorizontalLine(int(h - 1.0f), 0.0f, w);
 }
 
 void An1xKeyboard::mouseDown(const juce::MouseEvent& e) {
     const int n = hitTestNote(e.position);
-    if (n >= 0) {
-        mouseDownNote_ = n;
-        state_.noteOn(1, n, velocityFromY(e.position.y, isBlackKey(n)));
-        repaint();
-    }
+    if (n < 0) return;
+    mouseDownNote_ = n;
+    state_.noteOn(1, n, velocityFromY(e.position.y, isBlackKey(n)));
+    repaint();
 }
 
 void An1xKeyboard::mouseDrag(const juce::MouseEvent& e) {
     const int n = hitTestNote(e.position);
-    if (n != mouseDownNote_) {
-        if (mouseDownNote_ >= 0) state_.noteOff(1, mouseDownNote_, 0.0f);
-        mouseDownNote_ = n;
-        if (mouseDownNote_ >= 0) {
-            state_.noteOn(1, mouseDownNote_, velocityFromY(e.position.y, isBlackKey(mouseDownNote_)));
-        }
-        repaint();
+    if (n == mouseDownNote_) return;
+    if (mouseDownNote_ >= 0) state_.noteOff(1, mouseDownNote_, 0.0f);
+    mouseDownNote_ = n;
+    if (mouseDownNote_ >= 0) {
+        state_.noteOn(1, mouseDownNote_, velocityFromY(e.position.y, isBlackKey(mouseDownNote_)));
     }
+    repaint();
 }
 
 void An1xKeyboard::mouseUp(const juce::MouseEvent&) {
-    if (mouseDownNote_ >= 0) {
-        state_.noteOff(1, mouseDownNote_, 0.0f);
-        mouseDownNote_ = -1;
-        repaint();
-    }
+    if (mouseDownNote_ < 0) return;
+    state_.noteOff(1, mouseDownNote_, 0.0f);
+    mouseDownNote_ = -1;
+    repaint();
 }
 
 void An1xKeyboard::mouseMove(const juce::MouseEvent& e) {
     const int n = hitTestNote(e.position);
-    if (n != hoverNote_) {
-        hoverNote_ = n;
-        repaint();
-    }
+    if (n == hoverNote_) return;
+    hoverNote_ = n;
+    repaint();
 }
 
 void An1xKeyboard::mouseExit(const juce::MouseEvent&) {
-    if (hoverNote_ != -1) {
-        hoverNote_ = -1;
-        repaint();
-    }
+    if (hoverNote_ == -1) return;
+    hoverNote_ = -1;
+    repaint();
 }
 
 void An1xKeyboard::handleNoteOn(juce::MidiKeyboardState*, int, int, float) {

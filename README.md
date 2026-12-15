@@ -39,9 +39,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered AN1x
 
 ## Front panel and controls
 
-- Cobalt metallic panel with interactive signal-flow bar (`LFO/FM -> VCO 1/2 -> MIX -> VCF -> VCA -> MDSP`), 8 Control Matrix knobs across 8 parameter groups, X/Z touch-and-slide Ribbon Controller, Pitch/Mod wheels, and playable 61-key C2-C7 keybed.
-- Smoked-acrylic visor combining the 15-character backlit LCD with a live Dual-VOP3 oscilloscope, 10-voice VOP3-1/VOP3-2 activity LEDs, and 14-segment stereo peak meters.
-- Top utility bar provides **LOAD ROM**, **FACTORY**, **TEST** (diagnostic mode), **CHORD** audition, **FX ON**, **PANIC**, and **MASTER** gain.
+- Hardware-authentic 1997 matte slate-blue AN1x enclosure with aspect-ratio-locked window scaling (`75%`, `100%`, `125%`, or corner drag resize).
+- Left control matrix featuring the recessed **VOLUME** knob, **SCENE 1 / 2** switches with hardware LEDs, and 8 sculpted Yamaha pointer knobs mounted over their signature 4-color horizontal banded parameter cards (`SYNC/FM` & `PEG/LFO`, `VCO 1` & `VCO 2`, `VCF` & `MIX/VCF`, `VCA`, and `ASSIGN 1–8`).
+- Unified matte-black display bezel combining the 4×2 color-coded **KNOB PARAMETER GROUP** switches with an authentic transreflective sage-green 10+5 dot-matrix HD44780 LCD (with 11-segment Knob Data Graph) and live YSS233 MDSP effects readout.
+- **PROGRAM CHANGE** 4×3 numeric keypad, 2×2 performance switches (`PORTAMENTO`, `LAYER`, `STORE`, `ARPEGGIO/SEQ`), 6-position **Edit Rotary** selector (`SCENE SETUP` through `UTILITY`), and interactive `VCO -> MIX/VCF -> VCA -> EFFECT` signal-flow schematic.
+- Authentic bottom-left sculpted performance bay housing the horizontal recessed **X / Z Ribbon Controller** directly above narrow ribbed cylindrical **Pitch Bend** and **Modulation** wheels, paired with a playable 61-key C2–C7 synthesizer keyboard.
+- Slim top studio bar with live Dual-VOP3 oscilloscope, 10-voice activity LEDs, 16-segment stereo L/R peak meters, clickable 128-voice browser with `<` / `>` stepping, **LOAD ROM**, **FACTORY**, **TEST**, **CHORD**, **FX ON**, and **PANIC**.
 
 ## Building from source
 
@@ -71,5 +74,6 @@ Outputs are written under `build/OpenAN1x_artefacts/Release/` (`VST3/OpenAM-AN1x
 
 - Original OpenAM-AN1x code is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
 - The Yamaha YSS236 ("VOP3") DSP core (`src/hw/Yss236Core.h`, `src/hw/Vop3Dsp.h`, `src/hw/Vop3Dsp.cpp`) derives from [musicastudio/VOP3](https://github.com/musicastudio/VOP3) (BSD-3-Clause), Copyright (c) Wouter van Nifterick, Zhiyuan Wan, and James Hansen, extended with AN1x-specific YSS236 behavior reverse-engineered from the v1.04 OS ROM.
+- Panel typography uses Archivo Condensed Bold and Archivo SemiCondensed Bold ([SIL OFL 1.1](fonts/OFL-Archivo.txt)).
 
 Yamaha and AN1x are trademarks of Yamaha Corporation and are used solely for factual reference.
