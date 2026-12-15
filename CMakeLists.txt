@@ -1,4 +1,4 @@
-# OpenAN1x: Hardware-Level Yamaha AN1x Synthesizer Emulator (VST3 / AU / LV2 / Standalone)
+# OpenAM-AN1x: Hardware-Level Yamaha AN1x Synthesizer Emulator (VST3 / AU / LV2 / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -61,10 +61,10 @@ if(OPENAN1X_BUILD_PLUGIN)
     endif()
 
     juce_add_plugin(OpenAN1x
-        PRODUCT_NAME "OpenAN1x"
+        PRODUCT_NAME "OpenAM-AN1x"
         COMPANY_NAME "Alan Marcero"
-        BUNDLE_ID "com.alanmarcero.openan1x"
-        LV2URI "https://github.com/alanmarcero/OpenAN1x"
+        BUNDLE_ID "com.alanmarcero.openaman1x"
+        LV2URI "https://github.com/alanmarcero/OpenAM-AN1x"
         PLUGIN_MANUFACTURER_CODE Amrc
         PLUGIN_CODE An1x
         FORMATS ${OPENAN1X_FORMATS}

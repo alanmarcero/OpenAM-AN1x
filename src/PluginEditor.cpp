@@ -434,19 +434,19 @@ void OpenAN1xEditor::drawTopStudioBar(juce::Graphics& g) const {
     g.setColour(juce::Colours::white.withAlpha(0.08f));
     g.drawHorizontalLine(0, 0.0f, float(kWidth));
 
-    // Left: Crisp YAMAHA silver wordmark + OpenAN1x studio badge + live engine specs
+    // Left: Crisp YAMAHA silver wordmark + OpenAM-AN1x studio badge + live engine specs
     g.setColour(juce::Colour(Palette::kChromeLight));
     g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
     g.drawText("YAMAHA", 24, 10, 74, 18, juce::Justification::centredLeft);
 
-    auto pill = juce::Rectangle<float>(104.0f, 9.0f, 82.0f, 20.0f);
+    auto pill = juce::Rectangle<float>(104.0f, 9.0f, 90.0f, 20.0f);
     g.setColour(juce::Colour(0xFF142E5C));
     g.fillRoundedRectangle(pill, 3.5f);
     g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.55f));
     g.drawRoundedRectangle(pill, 3.5f, 0.9f);
     g.setColour(juce::Colour(Palette::kAccentCyan));
     g.setFont(juce::FontOptions(9.8f, juce::Font::bold));
-    g.drawText("OPENAN1x", pill.toNearestInt(), juce::Justification::centred);
+    g.drawFittedText("OpenAM-AN1x", pill.reduced(4.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1);
 
     // Hardware architecture status readout
     auto dotRect = juce::Rectangle<float>(202.0f, 16.0f, 6.0f, 6.0f);

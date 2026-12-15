@@ -209,7 +209,7 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
 
 juce::File OpenAN1xProcessor::getRomConfigFile() const {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("OpenAN1x")
+        .getChildFile("OpenAM-AN1x")
         .getChildFile("rom_path.txt");
 }
 
@@ -298,6 +298,7 @@ void OpenAN1xProcessor::autoDiscoverAndLoadRom() {
     }
 
     std::vector<juce::File> searchDirs = {
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-AN1x").getChildFile("ROMs"),
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAN1x").getChildFile("ROMs"),
         juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
         juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(),
