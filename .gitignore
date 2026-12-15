@@ -1,0 +1,33 @@
+# Build artifacts
+build/
+build-tests/
+out/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+*.vst3
+*.component
+*.app
+
+# Never commit copyrighted Yamaha ROM binaries or SysEx dumps!
+*.bin
+*.BIN
+*.rom
+*.ROM
+*.epm
+*.EPM
+*.zip
+*.ZIP
+*.syx
+*.SYX
+
+# IDE / OS
+.vs/
+.vscode/
+.DS_Store
+Thumbs.db

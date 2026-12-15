@@ -1,0 +1,196 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "hw/AN1xBoard.h"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <vector>
+
+using namespace openan1x;
+
+static int gFails = 0;
+static void check(bool ok, const char* msg) {
+    std::printf("  [%s] %s\n", ok ? " OK " : "FAIL", msg);
+    if (!ok) ++gFails;
+}
+
+static bool loadFile(const char* path, std::vector<uint8_t>& out) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    auto sz = f.tellg();
+    if (sz <= 0) return false;
+    out.resize(size_t(sz));
+    f.seekg(0);
+    return bool(f.read(reinterpret_cast<char*>(out.data()), sz));
+}
+
+static double dftMag(const std::vector<double>& buf, double sr, double freq) {
+    double re = 0.0, im = 0.0;
+    const double w = 2.0 * 3.14159265358979323846 * freq / sr;
+    for (size_t i = 0; i < buf.size(); ++i) {
+        re += buf[i] * std::cos(w * double(i));
+        im += buf[i] * std::sin(w * double(i));
+    }
+    return 2.0 * std::hypot(re, im) / double(buf.size());
+}
+
+int main(int argc, char** argv) {
+    std::printf("=== OpenAN1x Hardware-Level Emulator Verification Suite ===\n");
+
+    const char* romPath = (argc > 1) ? argv[1] : nullptr;
+    if (!romPath) {
+        std::printf("Usage: an1x_tests <path-to-YAMAHA-AN1x-1.04.BIN>\n");
+        return 1;
+    }
+
+    std::vector<uint8_t> romData;
+    check(loadFile(romPath, romData), "Loaded AN1x 1.04 ROM file from disk");
+    check(romData.size() == AN1xBoard::kRomSize, "ROM size is exactly 1,048,576 bytes (1 MiB)");
+    if (gFails) return 1;
+
+    AN1xBoard board;
+    check(board.loadRom(romData.data(), romData.size()), "AN1xBoard parsed ROM (auto byte-swap + VOP3 Table Mask ROM)");
+
+    std::printf("\n--- 1. Cold Boot (H8/3002 @ 16 MHz + Dual YSS236 VOP3 @ 44.1 kHz) ---\n");
+    float l = 0.0f, r = 0.0f;
+    bool sawYamaha = false, sawWelcome = false;
+    for (int ms = 1; ms <= 6000; ++ms) {
+        for (int s = 0; s < 44; ++s) board.stepSample48k(l, r);
+        if (ms == 500) {
+            std::string txt = board.getLcdText();
+            sawYamaha = (txt.find("YAMAHA") != std::string::npos);
+            std::printf("  t= 500 ms | LCD='%s'\n", txt.c_str());
+        } else if (ms == 3000) {
+            std::string txt = board.getLcdText();
+            sawWelcome = (txt.find("Welcome") != std::string::npos);
+            std::printf("  t=3000 ms | LCD='%s'\n", txt.c_str());
+        }
+    }
+    std::string readyLcd = board.getLcdText();
+    std::printf("  t=6000 ms | LCD='%s' | Dual=%u | UnknownOps=%llu | VOP1=%llu VOP2=%llu MDSP=%llu\n",
+        readyLcd.c_str(), board.getDualVop3Flag(),
+        (unsigned long long)board.getCpu().getUnknownOpCount(),
+        (unsigned long long)board.getVop3(0).getWriteCount(),
+        (unsigned long long)board.getVop3(1).getWriteCount(),
+        (unsigned long long)board.getMdsp().getWriteCount());
+
+    check(sawYamaha, "Authentic boot splash 'YAMAHA 1997'");
+    check(sawWelcome, "Authentic boot splash 'Welcome to AN1x'");
+    check(readyLcd.find("Relaxx") != std::string::npos && readyLcd.find("001") != std::string::npos, "Booted to Factory Voice 001 'Relaxx'");
+    check(board.getCpu().getUnknownOpCount() == 0, "Zero unknown H8/3002 opcodes");
+    check(board.getDualVop3Flag() == 1, "Dual-VOP3 (10-voice) hardware board detected");
+    check(board.getVop3(0).isRunning() && board.getVop3(1).isRunning(), "Both YSS236 VOP3 DSPs running");
+    check(board.isLedLit(AN1xBoard::LedId::Scene1), "Scene 1 firmware LED illuminated");
+
+    std::printf("\n--- 2. MIDI Program Change & Concert-Pitch Verification ---\n");
+    const uint8_t pcBrass[2] = { 0xC0, 3 }; // Voice 004 MajorBrass
+    board.sendMidiMessage(pcBrass, 2);
+    for (int i = 0; i < 18000; ++i) board.stepSample48k(l, r);
+    std::printf("  After MIDI PC #3: LCD='%s' (FX VariType=%u Wet=%u DelayLvl=%u RevLvl=%u)\n",
+        board.getLcdText().c_str(),
+        board.getMdsp().getParams().variType,
+        board.getMdsp().getParams().variWet,
+        board.getMdsp().getParams().delayLvl,
+        board.getMdsp().getParams().revLvl);
+    check(board.getLcdText().find("MajorBrass") != std::string::npos, "MIDI Program Change switched to 'MajorBrass 004'");
+
+    board.setEffectsEnabled(false); // Dry VOP3 measurement for crisp DFT pitch check
+    for (int note : { 57, 69, 81 }) {
+        double expectedHz = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        const uint8_t on[3] = { 0x90, uint8_t(note), 110 };
+        board.sendMidiMessage(on, 3);
+        std::vector<double> cap;
+        double peak = 0.0;
+        bool hasNan = false;
+        for (int i = 0; i < 20000; ++i) {
+            board.stepSample48k(l, r);
+            if (!std::isfinite(l) || !std::isfinite(r)) hasNan = true;
+            if (std::fabs(l) > peak) peak = std::fabs(l);
+            if (i >= 4410 && i < 13230) cap.push_back(double(l));
+        }
+        const uint8_t off[3] = { 0x80, uint8_t(note), 0 };
+        board.sendMidiMessage(off, 3);
+        for (int i = 0; i < 12000; ++i) board.stepSample48k(l, r);
+
+        double mFund = dftMag(cap, AN1xBoard::kInternalSr, expectedHz);
+        double mOff  = dftMag(cap, AN1xBoard::kInternalSr, expectedHz * 1.15);
+        std::printf("  Note %2d (%.1f Hz): peak=%.3f DFT(fund)=%.4f DFT(off)=%.4f\n",
+            note, expectedHz, peak, mFund, mOff);
+        check(!hasNan && peak > 0.10 && peak < 0.99 && mFund > mOff * 5.0,
+            note == 57 ? "A3 (220 Hz) clean concert pitch" :
+            (note == 69 ? "A4 (440 Hz) clean concert pitch" : "A5 (880 Hz) clean concert pitch"));
+    }
+    board.setEffectsEnabled(true);
+
+    std::printf("\n--- 3. 10-Voice Dual-VOP3 Polyphony & Stereo MDSP FX ---\n");
+    const uint8_t chord10[10] = { 48, 52, 55, 60, 64, 67, 72, 76, 79, 84 };
+    for (int i = 0; i < 10; ++i) {
+        const uint8_t on[3] = { 0x90, chord10[i], 100 };
+        board.sendMidiMessage(on, 3);
+        for (int k = 0; k < 1500; ++k) board.stepSample48k(l, r);
+    }
+    double pkL = 0.0, pkR = 0.0;
+    double stereoDiff = 0.0;
+    for (int k = 0; k < 10000; ++k) {
+        board.stepSample48k(l, r);
+        pkL = std::max(pkL, double(std::fabs(l)));
+        pkR = std::max(pkR, double(std::fabs(r)));
+        stereoDiff = std::max(stereoDiff, double(std::fabs(l - r)));
+    }
+    int activeVoices = 0;
+    for (int v = 0; v < 10; ++v) {
+        if (board.getVoiceLevel(v) > 0.05f) ++activeVoices;
+    }
+    std::printf("  Active voices = %d/10 | Stereo peak L=%.3f R=%.3f | Stereo FX diff=%.4f\n",
+        activeVoices, pkL, pkR, stereoDiff);
+    check(activeVoices == 10, "All 10 voices active across Dual VOP3 #1 & #2");
+    check(pkL > 0.25 && pkR > 0.25 && stereoDiff > 0.005, "Stereo MDSP FX rendering live stereo image");
+
+    for (int i = 0; i < 10; ++i) {
+        const uint8_t off[3] = { 0x80, chord10[i], 0 };
+        board.sendMidiMessage(off, 3);
+    }
+    for (int k = 0; k < 8000; ++k) board.stepSample48k(l, r);
+
+    std::printf("\n--- 4. Front-Panel Hardware Switch Matrix, LEDs & Knob ADC ---\n");
+    // Press PgInc (+) -> should advance Voice 004 -> Voice 005
+    board.setPanelSwitch(AN1xBoard::SwitchId::PgInc, true);
+    for (int k = 0; k < 6000; ++k) board.stepSample48k(l, r);
+    board.setPanelSwitch(AN1xBoard::SwitchId::PgInc, false);
+    for (int k = 0; k < 12000; ++k) board.stepSample48k(l, r);
+    std::string afterInc = board.getLcdText();
+    std::printf("  After PgInc button: LCD='%s' (Voice=%d)\n", afterInc.c_str(), board.getCurrentVoiceNumber() + 1);
+    check(board.getCurrentVoiceNumber() == 4, "Hardware PgInc switch advanced Voice 004 -> 005");
+
+    // Press Scene 2 button -> firmware should illuminate Scene 2 LED!
+    board.setPanelSwitch(AN1xBoard::SwitchId::Scene2, true);
+    for (int k = 0; k < 6000; ++k) board.stepSample48k(l, r);
+    board.setPanelSwitch(AN1xBoard::SwitchId::Scene2, false);
+    for (int k = 0; k < 8000; ++k) board.stepSample48k(l, r);
+    std::printf("  After Scene2 button: Scene1LED=%d Scene2LED=%d LCD='%s'\n",
+        board.isLedLit(AN1xBoard::LedId::Scene1) ? 1 : 0,
+        board.isLedLit(AN1xBoard::LedId::Scene2) ? 1 : 0,
+        board.getLcdText().c_str());
+    check(board.isLedLit(AN1xBoard::LedId::Scene2), "Hardware Scene 2 switch lit firmware Scene 2 LED");
+
+    // Turn Knob 1 ADC smoothly (2 steps to engage AN1x firmware anti-jitter latch @0x23492F) -> LCD updates!
+    board.setKnob(0, 0.72f);
+    for (int k = 0; k < 6000; ++k) board.stepSample48k(l, r);
+    board.setKnob(0, 0.90f);
+    for (int k = 0; k < 8000; ++k) board.stepSample48k(l, r);
+    std::string afterKnob = board.getLcdText();
+    std::printf("  After Knob 1 turn (0.50->0.72->0.90): LCD='%s'\n", afterKnob.c_str());
+    check(afterKnob != afterInc, "Hardware Knob 1 10-bit ADC updated AN1x OS parameter & LCD");
+
+    std::printf("\n--- 5. Factory Diagnostic Test Mode Power-On Combo (0 + - + +) ---\n");
+    board.bootDiagnosticMode();
+    std::string diagLcd = board.getLcdText();
+    std::printf("  Diagnostic Boot LCD='%s'\n", diagLcd.c_str());
+    check(diagLcd.find("TEST") != std::string::npos || diagLcd.find("1.04") != std::string::npos ||
+          diagLcd.find("Test") != std::string::npos || diagLcd.find(";") != std::string::npos,
+        "Power-on switch combo booted Yamaha AN1x Factory Test Mode");
+
+    std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
+    return gFails == 0 ? 0 : 1;
+}
