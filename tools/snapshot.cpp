@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "hw/AN1xBoard.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -43,10 +44,117 @@ static OpenAN1xProcessor::UiSnapshot makeDemoSnapshot() {
     return s;
 }
 
+static void verifyHardwareAndUiContracts(OpenAN1xEditor& ed) {
+    // 1. Hardware 6-position wafer switch latching & active-low readback at 0x680000
+    {
+        openan1x::AN1xBoard board;
+        static constexpr uint8_t kExpectedMask[6] = {
+            uint8_t(~(1u << 3)), uint8_t(~(1u << 4)), uint8_t(~(1u << 5)),
+            uint8_t(~(1u << 6)), uint8_t(~(1u << 7)), uint8_t(~(1u << 2))
+        };
+        bool rotaOk = (board.getRotaryPosition() == -1);
+        board.onPortWrite(0xCB, 7, 0); // Select switch matrix column 7
+        for (int pos = 0; pos < 6; ++pos) {
+            board.setRotaryPosition(pos);
+            if (board.getRotaryPosition() != pos || board.read8(0x680000u) != kExpectedMask[pos]) {
+                rotaOk = false;
+            }
+        }
+        check(rotaOk, "AN1xBoard::setRotaryPosition latches single wafer contact across Rota1..Rota6");
+
+        // Simultaneous Scene 1 + Scene 2 (CTRL morph) sets both col 1 bit 3 & bit 2 simultaneously
+        board.clearAllSwitches();
+        board.onPortWrite(0xCB, 1, 0);
+        board.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, true);
+        board.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, true);
+        const bool bothHeld = (board.read8(0x680000u) == uint8_t(~((1u << 3) | (1u << 2))));
+        board.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, false);
+        board.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
+        const bool bothRel = (board.read8(0x680000u) == 0xFFu);
+        check(bothHeld && bothRel, "Simultaneous Scene 1 + Scene 2 (CTRL morph) switch matrix state verified");
+    }
+
+    // 2. LCD 10+5 row splitting preserves exact firmware DDRAM leading whitespace
+    {
+        const auto [r1a, r2a] = an1xui::AN1xLcdView::splitLcdRows("MajorBrass  004");
+        const auto [r1b, r2b] = an1xui::AN1xLcdView::splitLcdRows("Welcome to AN1x");
+        const auto [r1c, r2c] = an1xui::AN1xLcdView::splitLcdRows("Cutoff      +12");
+        const auto [r1d, r2d] = an1xui::AN1xLcdView::splitLcdRows("Test Mode V1.04");
+        check(r1a == "MajorBrass" && r2a == "  004" &&
+              r1b == "Welcome to" && r2b == " AN1x" &&
+              r1c == "Cutoff    " && r2c == "  +12" &&
+              r1d == "Test Mode " && r2d == "V1.04",
+              "AN1xLcdView::splitLcdRows preserves exact 10+5 DDRAM column spacing");
+    }
+
+    // 3. Destructor safety: no stuck switches, spring-return pitch wheel, or ribbon on teardown
+    {
+        bool btnReleased = false;
+        {
+            an1xui::An1xButton btn("TEST", an1xui::An1xButton::Style::PerfPill);
+            btn.setBounds(0, 0, 40, 20);
+            btn.onStateChange = [&](bool down) { if (!down) btnReleased = true; };
+            btn.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                           { 10.0f, 10.0f }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                           &btn, &btn, juce::Time::getCurrentTime(), { 10.0f, 10.0f },
+                                           juce::Time::getCurrentTime(), 1, false));
+        }
+        bool wheelReset = false;
+        {
+            an1xui::WheelControl pw("PITCH", true);
+            pw.onChange = [&](float v) { if (std::fabs(v) < 1e-4f) wheelReset = true; };
+            pw.setValue(0.85f, false);
+        }
+        bool ribbonReleased = false;
+        {
+            an1xui::RibbonControl rib;
+            rib.setBounds(0, 0, 140, 44);
+            rib.onTouch = [&](float, float, bool touched) { if (!touched) ribbonReleased = true; };
+            rib.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                           { 70.0f, 12.0f }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                           &rib, &rib, juce::Time::getCurrentTime(), { 70.0f, 12.0f },
+                                           juce::Time::getCurrentTime(), 1, false));
+        }
+        check(btnReleased && wheelReset && ribbonReleased,
+              "An1xButton, WheelControl, and RibbonControl destructors prevent stuck controls");
+    }
+
+    // 4. lastMovedKnob_ preserved across APVTS attachment init + interactive schematic stages hit-test cleanly
+    {
+        check(ed.panel().getLastMovedKnob() == 5,
+              "Editor preserves default lastMovedKnob_ (VCF Cutoff) across SliderAttachment init");
+        const auto sr = ed.panel().getSchematicRect();
+        const bool stagesOk =
+            ed.panel().hitTestSchematicStage({ sr.getX() + 20.0f,  sr.getY() + 14.0f }) == 0 &&
+            ed.panel().hitTestSchematicStage({ sr.getX() + 24.0f,  sr.getY() + 60.0f }) == 1 &&
+            ed.panel().hitTestSchematicStage({ sr.getX() + 80.0f,  sr.getY() + 60.0f }) == 2 &&
+            ed.panel().hitTestSchematicStage({ sr.getX() + 135.0f, sr.getY() + 60.0f }) == 3 &&
+            ed.panel().hitTestSchematicStage({ sr.getX() + 190.0f, sr.getY() + 60.0f }) == 4;
+        check(stagesOk, "Interactive signal-flow schematic hit-tests all 5 stages (CTRL/VCO/VCF/VCA/FX)");
+    }
+
+    // 5. File drag-over overlay renders visibly ON TOP of panel_ via paintOverChildren
+    {
+        auto renderCenterPixel = [&]() -> juce::Colour {
+            juce::Image im(juce::Image::ARGB, OpenAN1xEditor::kWidth, OpenAN1xEditor::kHeight, true);
+            juce::Graphics g(im);
+            ed.paintEntireComponent(g, false);
+            return im.getPixelAt(OpenAN1xEditor::kWidth / 2, OpenAN1xEditor::kHeight / 2);
+        };
+        const auto normalPx = renderCenterPixel();
+        ed.fileDragEnter({ "YAMAHA-AN1x-1.04.BIN" }, 100, 100);
+        const auto dragPx = renderCenterPixel();
+        ed.fileDragExit({ "YAMAHA-AN1x-1.04.BIN" });
+        const auto afterPx = renderCenterPixel();
+        check(dragPx != normalPx && afterPx == normalPx,
+              "File drag-over overlay renders visibly over child panel (paintOverChildren)");
+    }
+}
+
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {
     const juce::Rectangle<int> full(0, 0, OpenAN1xEditor::kWidth, OpenAN1xEditor::kHeight);
     const auto rects = ed.panel().getInteractiveChildBounds();
-    check(rects.size() >= 40, "All interactive controls registered in layout");
+    check(rects.size() >= 41, "All interactive controls registered in layout (incl. CTRL morph)");
 
     bool allInside = true;
     bool noOverlap = true;
@@ -68,15 +176,15 @@ static void verifyLayoutInvariants(OpenAN1xEditor& ed) {
     check(allInside, "Every interactive control lies strictly within logical panel bounds");
     check(noOverlap, "Zero bounding-box overlaps among interactive sibling controls");
 
-    // Verify clean aspect-locked resizing across 75%, 100%, 125%
+    // Verify clean aspect-locked resizing across full 65%..150% range
     bool resizeOk = true;
-    for (float s : { 0.75f, 1.25f, 1.0f }) {
+    for (float s : { 0.65f, 0.75f, 1.25f, 1.50f, 1.0f }) {
         const int tw = int(std::lround(float(OpenAN1xEditor::kWidth) * s));
         const int th = int(std::lround(float(OpenAN1xEditor::kHeight) * s));
         ed.setSize(tw, th);
         if (ed.getWidth() != tw || ed.getHeight() != th) resizeOk = false;
     }
-    check(resizeOk, "Editor resizes cleanly across 75%, 100%, and 125%");
+    check(resizeOk, "Editor resizes cleanly across 65%, 75%, 100%, 125%, and 150%");
 }
 
 int main(int argc, char** argv) {
@@ -157,6 +265,7 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<OpenAN1xEditor> ed(static_cast<OpenAN1xEditor*>(proc.createEditor()));
     verifyLayoutInvariants(*ed);
+    verifyHardwareAndUiContracts(*ed);
 
     if (demoMode && !hasLiveRom) {
         for (int n : kChord) proc.keyboardState.noteOn(1, n, 0.85f);

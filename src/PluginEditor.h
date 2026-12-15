@@ -25,6 +25,8 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
 
     void syncFromProcessor();
     void applyPreviewSnapshot(const OpenAN1xProcessor::UiSnapshot& snap,
@@ -33,8 +35,12 @@ public:
 
     std::function<void(float)> onScaleRequest;
 
-    // Exposed for automated layout/overlap verification in headless snapshot tests
+    // Exposed for automated layout/overlap & interaction verification in headless snapshot tests
     std::vector<juce::Rectangle<int>> getInteractiveChildBounds() const;
+    int getLastMovedKnob() const { return lastMovedKnob_; }
+    juce::Rectangle<float> getSchematicRect() const { return schematicRect_; }
+    juce::Rectangle<float> getMdspStripRect() const { return mdspStripRect_; }
+    int hitTestSchematicStage(juce::Point<float> p) const;
 
 private:
     OpenAN1xProcessor& processor_;
@@ -54,13 +60,20 @@ private:
     std::unique_ptr<An1xButton> panicBtn_;
     std::array<std::unique_ptr<An1xButton>, 3> scaleBtns_;
 
-    // Authentic left inlay controls: Master Volume, Scene 1/2, 8 Control Knobs
+    // Authentic left inlay controls: Master Volume, Scene 1/2 + CTRL Morph, 8 Control Knobs
     juce::Slider masterSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
     std::unique_ptr<An1xButton> scene1Btn_;
     std::unique_ptr<An1xButton> scene2Btn_;
+    std::unique_ptr<An1xButton> sceneCtrlBtn_;
     std::array<juce::Slider, 8> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttachments_;
+    struct HoverRepaintListener : public juce::MouseListener {
+        juce::Component& target;
+        explicit HoverRepaintListener(juce::Component& t) : target(t) {}
+        void mouseEnter(const juce::MouseEvent&) override { target.repaint(); }
+        void mouseExit(const juce::MouseEvent&) override  { target.repaint(); }
+    } knobHoverListener_{ *this };
 
     // 8 Color-coded Knob Parameter Group tiles inside black display bezel
     std::array<std::unique_ptr<An1xButton>, 8> groupBtns_;
@@ -86,18 +99,27 @@ private:
     juce::Rectangle<float> scopeRect_;
     juce::Rectangle<float> voicesRect_;
     juce::Rectangle<float> meterRect_;
+    juce::Rectangle<float> mdspStripRect_;
     std::array<juce::Rectangle<float>, 8> knobCardRects_;
     juce::Rectangle<float> schematicRect_;
 
     int lastMovedKnob_ = 5; // Default to VCF Cutoff for knob data graph
+    int hoverSchematicStage_ = -1;
+    bool hoverPresetBar_ = false;
+    bool hoverMdspStrip_ = false;
+    bool fxActive_ = true;
     bool previewOverride_ = false;
+    bool hasSyncedOnce_ = false;
 
     void buildMatteGrainTexture();
     void openRomChooser();
     void openPatchBrowser(juce::Component* target);
+    void pulseHardwareSwitch(openan1x::AN1xBoard::SwitchId sw);
     void bindHardwareSwitch(std::unique_ptr<An1xButton>& btn,
                             openan1x::AN1xBoard::SwitchId sw);
     int getActiveKnobGroupIndex() const;
+    bool snapshotDiffersForPaint(const OpenAN1xProcessor::UiSnapshot& a,
+                                 const OpenAN1xProcessor::UiSnapshot& b) const;
 
     void drawTopStudioBar(juce::Graphics& g) const;
     void drawTopScope(juce::Graphics& g, juce::Rectangle<float> r) const;
@@ -107,6 +129,7 @@ private:
     void drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const;
     void drawKnobCard(juce::Graphics& g, int knobIdx, juce::Rectangle<float> card, int activeGroup) const;
     void drawDisplayBezel(juce::Graphics& g) const;
+    void drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) const;
     void drawKeypadAndPerfLegends(juce::Graphics& g) const;
     void drawAn1xGoldEmblem(juce::Graphics& g) const;
     void drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const;
@@ -127,6 +150,7 @@ public:
     ~OpenAN1xEditor() override;
 
     void paint(juce::Graphics& g) override;
+    void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;

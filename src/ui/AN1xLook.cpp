@@ -22,14 +22,20 @@ juce::Typeface::Ptr getSemiCondensedTypeface() {
     return tf;
 }
 
-static constexpr std::array<const char*, 6> kEditMenuLabels = {
-    "SCENE SETUP",
-    "COMMON",
-    "FREE EG",
-    "ARP / SEQ",
-    "SEQ EDIT",
-    "UTILITY"
+struct EditMenuRowSpec {
+    const char* category;
+    uint32_t catCol;
+    const char* label;
 };
+
+static constexpr std::array<EditMenuRowSpec, 6> kEditMenuRows = {{
+    { "VOICE", Palette::kBandTeal,   "SCENE SETUP" },
+    { "VOICE", Palette::kBandTeal,   "COMMON"      },
+    { "VOICE", Palette::kBandTeal,   "FREE EG"     },
+    { "VOICE", Palette::kBandTeal,   "ARP / SEQ"   },
+    { "SEQ",   Palette::kLogoGoldHi, "EDIT / SETUP" },
+    { "UTIL",  Palette::kSilkMuted,  "SETUP"       },
+}};
 
 } // namespace
 
@@ -261,6 +267,19 @@ An1xButton::An1xButton(const juce::String& label, Style style)
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
+An1xButton::~An1xButton() {
+    if (pressed_ && onStateChange) {
+        pressed_ = false;
+        onStateChange(false);
+    }
+}
+
+void An1xButton::setLabel(const juce::String& text) {
+    if (label_ == text) return;
+    label_ = text;
+    repaint();
+}
+
 void An1xButton::setLedLit(bool lit) {
     if (ledLit_ == lit) return;
     ledLit_ = lit;
@@ -270,6 +289,12 @@ void An1xButton::setLedLit(bool lit) {
 void An1xButton::setActive(bool active) {
     if (active_ == active) return;
     active_ = active;
+    repaint();
+}
+
+void An1xButton::setPromptHighlight(bool prompt) {
+    if (prompt_ == prompt) return;
+    prompt_ = prompt;
     repaint();
 }
 
@@ -295,20 +320,20 @@ void An1xButton::paint(juce::Graphics& g) {
         drawRoundLed(g, ledCx, ledCy, 3.6f, juce::Colour(Palette::kLedRed), ledLit_, 1.0f);
 
         // Tactile pill button cap recessed cleanly on the right of the LED
-        auto well = tile.withTrimmedLeft(18.0f).reduced(2.5f, 5.5f);
-        g.setColour(juce::Colour(0xFF0A0D12));
-        g.fillRoundedRectangle(well, 3.5f);
-        g.setColour(juce::Colours::white.withAlpha(isDarkTile ? 0.14f : 0.25f));
+        auto well = tile.withTrimmedLeft(17.5f).reduced(2.0f, 4.0f);
+        g.setColour(juce::Colour(0xFF090C11));
+        g.fillRoundedRectangle(well, 3.0f);
+        g.setColour(juce::Colours::white.withAlpha(isDarkTile ? 0.16f : 0.25f));
         g.drawHorizontalLine(int(well.getBottom() - 0.5f), well.getX() + 2.0f, well.getRight() - 2.0f);
 
-        auto cap = well.reduced(1.4f, 1.4f);
+        auto cap = well.reduced(1.3f, 1.3f);
         if (pressed_) cap.translate(0.0f, 0.7f);
 
         juce::Colour capTop = hovered_ ? tileBg_.brighter(0.28f) : tileBg_.brighter(0.16f);
         juce::Colour capBot = tileBg_.darker(0.32f);
         if (isDarkTile) {
-            capTop = hovered_ ? juce::Colour(0xFF3B4559) : juce::Colour(0xFF2D3647);
-            capBot = juce::Colour(0xFF131720);
+            capTop = hovered_ ? juce::Colour(0xFF3A4356) : juce::Colour(0xFF2B3445);
+            capBot = juce::Colour(0xFF10141C);
         }
         if (pressed_) {
             capTop = capBot.darker(0.10f);
@@ -318,22 +343,41 @@ void An1xButton::paint(juce::Graphics& g) {
         juce::ColourGradient capGrad(capTop, cap.getX(), cap.getY(),
                                      capBot, cap.getX(), cap.getBottom(), false);
         g.setGradientFill(capGrad);
-        g.fillRoundedRectangle(cap, 2.5f);
+        g.fillRoundedRectangle(cap, 2.2f);
 
         if (!pressed_) {
-            g.setColour(juce::Colours::white.withAlpha(isDarkTile ? 0.28f : 0.55f));
+            g.setColour(juce::Colours::white.withAlpha(isDarkTile ? 0.30f : 0.55f));
             g.drawHorizontalLine(int(cap.getY() + 0.8f), cap.getX() + 2.0f, cap.getRight() - 2.0f);
         }
         g.setColour(juce::Colours::black.withAlpha(0.45f));
-        g.drawRoundedRectangle(cap, 2.5f, 0.8f);
+        g.drawRoundedRectangle(cap, 2.2f, 0.8f);
 
         g.setColour(tileInk_);
-        g.setFont(fontCondensed(10.6f));
+        g.setFont(fontCondensed(10.0f));
         g.drawFittedText(label_, cap.reduced(2.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1);
         return;
     }
 
-    if (style_ == Style::KeypadPill || style_ == Style::ScenePill || style_ == Style::PerfPill) {
+    if (style_ == Style::CtrlPill) {
+        auto b = outer.reduced(0.5f);
+        if (pressed_) b.translate(0.0f, 0.5f);
+        const juce::Colour fill = active_  ? juce::Colour(0xFF205A55)
+                                : hovered_ ? juce::Colour(0xFF334C78)
+                                           : juce::Colour(0xFF1E3254);
+        g.setColour(fill);
+        g.fillRoundedRectangle(b, 2.5f);
+        g.setColour(active_ ? juce::Colour(Palette::kBandTeal)
+                            : (hovered_ ? juce::Colour(Palette::kSilkWhite).withAlpha(0.75f)
+                                        : juce::Colour(Palette::kSilkMuted).withAlpha(0.45f)));
+        g.drawRoundedRectangle(b, 2.5f, 0.85f);
+        g.setColour(active_ ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.90f));
+        g.setFont(fontCondensed(8.2f));
+        g.drawFittedText(label_, b.toNearestInt(), juce::Justification::centred, 1);
+        return;
+    }
+
+    if (style_ == Style::KeypadPill || style_ == Style::ScenePill ||
+        style_ == Style::PerfPill || style_ == Style::PerfPillSilver) {
         // Recessed hardware cutout well + sculpted Yamaha horizontal pill keycap
         const float cr = (style_ == Style::KeypadPill) ? 3.5f : 3.0f;
         g.setColour(juce::Colour(0xFF0A0E17));
@@ -344,7 +388,7 @@ void An1xButton::paint(juce::Graphics& g) {
         auto cap = outer.reduced(1.4f, 1.3f);
         if (pressed_) cap.translate(0.0f, 0.8f);
 
-        const bool isSilver = (style_ == Style::KeypadPill);
+        const bool isSilver = (style_ == Style::KeypadPill || style_ == Style::PerfPillSilver);
         juce::Colour topCol = isSilver ? juce::Colour(0xFFBCC6D4) : juce::Colour(0xFF626F82);
         juce::Colour midCol = isSilver ? juce::Colour(0xFF939FAE) : juce::Colour(0xFF475365);
         juce::Colour botCol = isSilver ? juce::Colour(0xFF667180) : juce::Colour(0xFF2B3442);
@@ -385,8 +429,12 @@ void An1xButton::paint(juce::Graphics& g) {
     auto b = outer.reduced(0.5f);
     if (pressed_) b.translate(0.0f, 0.6f);
 
-    juce::Colour topCol = active_ ? juce::Colour(0xFF226966) : juce::Colour(0xFF282E3A);
-    juce::Colour botCol = active_ ? juce::Colour(0xFF144242) : juce::Colour(0xFF181C24);
+    juce::Colour topCol = active_ ? juce::Colour(0xFF226966)
+                        : prompt_ ? juce::Colour(0xFF6C5424)
+                                  : juce::Colour(0xFF282E3A);
+    juce::Colour botCol = active_ ? juce::Colour(0xFF144242)
+                        : prompt_ ? juce::Colour(0xFF443314)
+                                  : juce::Colour(0xFF181C24);
     if (style_ == Style::ScalePill && active_) {
         topCol = juce::Colour(0xFF33558C);
         botCol = juce::Colour(0xFF203A64);
@@ -406,11 +454,12 @@ void An1xButton::paint(juce::Graphics& g) {
 
     const juce::Colour borderCol = active_
         ? juce::Colour(style_ == Style::ScalePill ? Palette::kSilkMuted : Palette::kBandTeal).withAlpha(0.85f)
-        : juce::Colour(0xFF424B5C);
+        : (prompt_ ? juce::Colour(Palette::kLedAmber).withAlpha(0.92f)
+                   : juce::Colour(0xFF424B5C));
     g.setColour(borderCol);
     g.drawRoundedRectangle(b, cr, 0.9f);
 
-    g.setColour(active_ ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.90f));
+    g.setColour((active_ || prompt_) ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.90f));
     const float fSz = (style_ == Style::NavArrow) ? 12.0f
                     : (style_ == Style::ScalePill) ? 9.5f : 10.5f;
     g.setFont(fontSemiCondensed(fSz));
@@ -506,11 +555,18 @@ void EditRotaryControl::paint(juce::Graphics& g) {
             g.fillRoundedRectangle(row.reduced(0.0f, 1.0f), 2.5f);
         }
 
+        const auto& spec = kEditMenuRows[size_t(i)];
+        const auto catArea = row.withWidth(32.0f).reduced(2.0f, 0.0f);
+        const auto lblArea = row.withTrimmedLeft(33.0f).reduced(2.0f, 0.0f);
+
+        g.setColour(juce::Colour(spec.catCol).withAlpha(sel ? 1.0f : 0.78f));
+        g.setFont(fontCondensed(8.2f));
+        g.drawFittedText(spec.category, catArea.toNearestInt(), juce::Justification::centredLeft, 1);
+
         g.setColour(sel ? juce::Colour(Palette::kLogoGoldHi)
-                        : (hov ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.86f)));
-        g.setFont(fontCondensed(10.0f));
-        g.drawFittedText(kEditMenuLabels[size_t(i)], row.reduced(3.0f, 0.0f).toNearestInt(),
-                         juce::Justification::centredLeft, 1);
+                        : (hov ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.88f)));
+        g.setFont(fontCondensed(9.8f));
+        g.drawFittedText(spec.label, lblArea.toNearestInt(), juce::Justification::centredLeft, 1);
     }
 
     // Authentic AN1x teardrop pointer knob
@@ -550,6 +606,13 @@ WheelControl::WheelControl(const juce::String& name, bool springReturn)
     setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
 }
 
+WheelControl::~WheelControl() {
+    if (springReturn_ && std::fabs(value_) > 1e-4f && onChange) {
+        value_ = 0.0f;
+        onChange(0.0f);
+    }
+}
+
 void WheelControl::setValue(float v, bool notify) {
     const float clamped = springReturn_ ? std::clamp(v, -1.0f, 1.0f) : std::clamp(v, 0.0f, 1.0f);
     if (std::fabs(clamped - value_) <= 1e-4f) return;
@@ -562,41 +625,41 @@ void WheelControl::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat();
     const auto labelArea = b.removeFromBottom(18.0f);
 
-    // Narrow authentic Yamaha wheel bay slot centered horizontally
-    const float slotW = std::min(30.0f, b.getWidth() - 10.0f);
-    const auto slotOuter = juce::Rectangle<float>(b.getCentreX() - slotW * 0.5f, b.getY() + 3.0f,
-                                                  slotW, b.getHeight() - 8.0f);
+    // Sturdy authentic 1997 Yamaha AN1x cylindrical wheel slot centered horizontally
+    const float slotW = std::min(34.0f, b.getWidth() - 8.0f);
+    const auto slotOuter = juce::Rectangle<float>(b.getCentreX() - slotW * 0.5f, b.getY() + 5.0f,
+                                                  slotW, b.getHeight() - 11.0f);
 
     // Molded bevel recess cut into the matte-blue cheek deck
-    g.setColour(juce::Colour(0xFF142442));
-    g.fillRoundedRectangle(slotOuter.expanded(3.0f), 4.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.16f));
-    g.drawHorizontalLine(int(slotOuter.getBottom() + 2.5f), slotOuter.getX() - 2.0f, slotOuter.getRight() + 2.0f);
-    g.drawVerticalLine(int(slotOuter.getRight() + 2.5f), slotOuter.getY() - 2.0f, slotOuter.getBottom() + 2.0f);
-    g.setColour(juce::Colours::black.withAlpha(0.65f));
+    g.setColour(juce::Colour(0xFF13223E));
+    g.fillRoundedRectangle(slotOuter.expanded(3.2f), 4.2f);
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.drawHorizontalLine(int(slotOuter.getBottom() + 2.8f), slotOuter.getX() - 2.0f, slotOuter.getRight() + 2.0f);
+    g.drawVerticalLine(int(slotOuter.getRight() + 2.8f), slotOuter.getY() - 2.0f, slotOuter.getBottom() + 2.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.68f));
     g.fillRoundedRectangle(slotOuter.expanded(1.2f), 2.8f);
 
     // Deep pitch-black slot cavity
     g.setColour(juce::Colour(0xFF04060A));
     g.fillRoundedRectangle(slotOuter, 2.2f);
 
-    // Cylindrical matte-black rubberized Yamaha wheel inside slot
-    const auto wheel = slotOuter.reduced(2.4f, 2.0f);
-    juce::ColourGradient cyl(juce::Colour(0xFF07090E), wheel.getX(), wheel.getY(),
-                             juce::Colour(0xFF06080C), wheel.getX(), wheel.getBottom(), false);
-    cyl.addColour(0.16, juce::Colour(0xFF232833));
-    cyl.addColour(0.36, juce::Colour(0xFF424A5A));
-    cyl.addColour(0.52, juce::Colour(0xFF2B3240));
-    cyl.addColour(0.84, juce::Colour(0xFF12161E));
+    // Cylindrical matte-black rubberized Yamaha wheel inside slot with realistic studio crown sheen
+    const auto wheel = slotOuter.reduced(2.2f, 2.0f);
+    juce::ColourGradient cyl(juce::Colour(0xFF080A0F), wheel.getX(), wheel.getY(),
+                             juce::Colour(0xFF07090E), wheel.getX(), wheel.getBottom(), false);
+    cyl.addColour(0.14, juce::Colour(0xFF282E3A));
+    cyl.addColour(0.32, juce::Colour(0xFF4C5566));
+    cyl.addColour(0.48, juce::Colour(0xFF323947));
+    cyl.addColour(0.84, juce::Colour(0xFF171B24));
     g.setGradientFill(cyl);
     g.fillRoundedRectangle(wheel, 1.8f);
 
-    // Subtle left/right flank shadow so wheel reads as a solid rounded disc
-    juce::ColourGradient flank(juce::Colours::black.withAlpha(0.52f), wheel.getX(), wheel.getCentreY(),
-                               juce::Colours::black.withAlpha(0.52f), wheel.getRight(), wheel.getCentreY(), false);
-    flank.addColour(0.22, juce::Colours::white.withAlpha(0.06f));
+    // Left/right flank curvature so wheel reads as a solid rounded disc
+    juce::ColourGradient flank(juce::Colours::black.withAlpha(0.56f), wheel.getX(), wheel.getCentreY(),
+                               juce::Colours::black.withAlpha(0.56f), wheel.getRight(), wheel.getCentreY(), false);
+    flank.addColour(0.20, juce::Colours::white.withAlpha(0.08f));
     flank.addColour(0.50, juce::Colours::transparentBlack);
-    flank.addColour(0.78, juce::Colours::white.withAlpha(0.04f));
+    flank.addColour(0.80, juce::Colours::white.withAlpha(0.05f));
     g.setGradientFill(flank);
     g.fillRoundedRectangle(wheel, 1.8f);
 
@@ -609,47 +672,47 @@ void WheelControl::paint(juce::Graphics& g) {
         const float normY = 0.5f + 0.49f * std::sin(theta);
         const float ry = wheel.getY() + normY * wheel.getHeight();
         const float vis = std::cos(theta);
-        g.setColour(juce::Colours::black.withAlpha(0.42f * vis));
+        g.setColour(juce::Colours::black.withAlpha(0.40f * vis));
         g.drawHorizontalLine(int(ry), wheel.getX() + 1.0f, wheel.getRight() - 1.0f);
-        g.setColour(juce::Colours::white.withAlpha(0.08f * vis));
+        g.setColour(juce::Colours::white.withAlpha(0.09f * vis));
         g.drawHorizontalLine(int(ry + 1.0f), wheel.getX() + 1.5f, wheel.getRight() - 1.5f);
     }
 
-    // Authentic Yamaha sculpted thumb notch / detent indentation (no neon LED bars!)
-    const float notchNorm = springReturn_ ? (0.50f - value_ * 0.36f) : (0.83f - value_ * 0.66f);
+    // Authentic Yamaha sculpted concave thumb notch (clearly visible at rest on both Pitch and Mod!)
+    const float notchNorm = springReturn_ ? (0.50f - value_ * 0.34f) : (0.76f - value_ * 0.54f);
     const float ny = wheel.getY() + notchNorm * wheel.getHeight();
-    const auto notch = juce::Rectangle<float>(wheel.getX() + 0.5f, ny - 5.0f, wheel.getWidth() - 1.0f, 10.0f);
+    const auto notch = juce::Rectangle<float>(wheel.getX() + 0.5f, ny - 5.5f, wheel.getWidth() - 1.0f, 11.0f);
 
     juce::ColourGradient notchGrad(juce::Colour(0xFF07090D), notch.getX(), notch.getY(),
-                                   juce::Colour(0xFF454E5E), notch.getX(), notch.getBottom(), false);
-    notchGrad.addColour(0.55, juce::Colour(0xFF151922));
+                                   juce::Colour(0xFF535D70), notch.getX(), notch.getBottom(), false);
+    notchGrad.addColour(0.50, juce::Colour(0xFF171C26));
     g.setGradientFill(notchGrad);
-    g.fillRoundedRectangle(notch, 1.4f);
+    g.fillRoundedRectangle(notch, 1.5f);
 
-    g.setColour(juce::Colours::black.withAlpha(0.82f));
+    g.setColour(juce::Colours::black.withAlpha(0.84f));
     g.drawHorizontalLine(int(notch.getY()), notch.getX(), notch.getRight());
-    g.setColour(juce::Colours::white.withAlpha(0.24f));
+    g.setColour(juce::Colours::white.withAlpha(0.32f));
     g.drawHorizontalLine(int(notch.getBottom()), notch.getX() + 1.0f, notch.getRight() - 1.0f);
 
-    // Top & bottom deep cylindrical shadow vignette where wheel tucks into chassis
+    // Tight cylindrical shadow vignette where wheel tucks into chassis slot
     {
-        juce::ColourGradient topV(juce::Colours::black.withAlpha(0.84f), 0.0f, wheel.getY(),
-                                  juce::Colours::transparentBlack, 0.0f, wheel.getY() + 20.0f, false);
+        juce::ColourGradient topV(juce::Colours::black.withAlpha(0.80f), 0.0f, wheel.getY(),
+                                  juce::Colours::transparentBlack, 0.0f, wheel.getY() + 14.0f, false);
         g.setGradientFill(topV);
-        g.fillRect(wheel.withHeight(20.0f));
+        g.fillRect(wheel.withHeight(14.0f));
 
-        juce::ColourGradient botV(juce::Colours::transparentBlack, 0.0f, wheel.getBottom() - 20.0f,
-                                  juce::Colours::black.withAlpha(0.84f), 0.0f, wheel.getBottom(), false);
+        juce::ColourGradient botV(juce::Colours::transparentBlack, 0.0f, wheel.getBottom() - 13.0f,
+                                  juce::Colours::black.withAlpha(0.78f), 0.0f, wheel.getBottom(), false);
         g.setGradientFill(botV);
-        g.fillRect(wheel.withTop(wheel.getBottom() - 20.0f));
+        g.fillRect(wheel.withTop(wheel.getBottom() - 13.0f));
     }
 
-    // Subtle white center detent ticks beside Pitch wheel slot
+    // Crisp white center detent ticks beside Pitch wheel slot
     if (springReturn_) {
-        const float cy = slotOuter.getCentreY();
-        g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.52f));
-        g.drawLine(slotOuter.getX() - 4.5f, cy, slotOuter.getX() - 1.5f, cy, 1.2f);
-        g.drawLine(slotOuter.getRight() + 1.5f, cy, slotOuter.getRight() + 4.5f, cy, 1.2f);
+        const float cy = wheel.getCentreY();
+        g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.62f));
+        g.drawLine(slotOuter.getX() - 5.0f, cy, slotOuter.getX() - 1.5f, cy, 1.25f);
+        g.drawLine(slotOuter.getRight() + 1.5f, cy, slotOuter.getRight() + 5.0f, cy, 1.25f);
     }
 
     // Crisp authentic white Yamaha silkscreen legend
@@ -678,6 +741,11 @@ void WheelControl::mouseDoubleClick(const juce::MouseEvent&) {
     setValue(0.0f, true);
 }
 
+void WheelControl::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) {
+    if (springReturn_ || std::fabs(wheel.deltaY) < 0.005f) return;
+    setValue(value_ + wheel.deltaY * 0.25f, true);
+}
+
 // -----------------------------------------------------------------------------
 // RibbonControl (Authentic Recessed Matte-Black Horizontal X/Z Ribbon Bar)
 // -----------------------------------------------------------------------------
@@ -687,8 +755,15 @@ RibbonControl::RibbonControl() {
     setTooltip("Yamaha AN1x X / Z Capacitive Ribbon Controller (horizontal slide = X, vertical = Z pressure)");
 }
 
+RibbonControl::~RibbonControl() {
+    if (touched_ && onTouch) {
+        touched_ = false;
+        onTouch(xPos_, 0.0f, false);
+    }
+}
+
 juce::Rectangle<float> RibbonControl::getStripRect() const {
-    return getLocalBounds().toFloat().withTrimmedBottom(15.0f).reduced(1.0f, 1.0f);
+    return getLocalBounds().toFloat().withTrimmedBottom(15.0f).reduced(2.5f, 2.5f);
 }
 
 void RibbonControl::paint(juce::Graphics& g) {
@@ -696,49 +771,43 @@ void RibbonControl::paint(juce::Graphics& g) {
     const auto labelArea = b.withTop(b.getBottom() - 14.0f);
     const auto outer = getStripRect();
 
-    // Sculpted molded chamfer bezel recessed into blue cheek deck
-    g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.fillRoundedRectangle(outer.expanded(1.2f), 3.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.15f));
-    g.drawHorizontalLine(int(outer.getBottom() + 1.0f), outer.getX(), outer.getRight());
+    // Prominent molded beveled recess collar cut into the blue cheek deck (matching real AN1x)
+    const auto collar = outer.expanded(2.4f);
+    juce::ColourGradient bevel(juce::Colour(0xFF101D36), collar.getX(), collar.getY(),
+                               juce::Colour(0xFF39568A), collar.getX(), collar.getBottom(), false);
+    g.setGradientFill(bevel);
+    g.fillRoundedRectangle(collar, 3.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.drawHorizontalLine(int(collar.getBottom()), collar.getX() + 2.0f, collar.getRight() - 2.0f);
 
     // Matte-black recessed touch groove
-    g.setColour(juce::Colour(0xFF070A0F));
-    g.fillRoundedRectangle(outer, 2.4f);
+    g.setColour(juce::Colour(0xFF05070B));
+    g.fillRoundedRectangle(outer, 2.2f);
 
-    const auto pad = outer.reduced(2.5f, 2.5f);
-    juce::ColourGradient satin(juce::Colour(0xFF131820), pad.getX(), pad.getY(),
-                               juce::Colour(0xFF1D232E), pad.getX(), pad.getBottom(), false);
+    const auto pad = outer.reduced(2.2f, 2.2f);
+    juce::ColourGradient satin(juce::Colour(0xFF10141C), pad.getX(), pad.getY(),
+                               juce::Colour(0xFF1A202B), pad.getX(), pad.getBottom(), false);
     g.setGradientFill(satin);
-    g.fillRoundedRectangle(pad, 1.8f);
+    g.fillRoundedRectangle(pad, 1.6f);
 
-    // Subtle molded scale ticks & center zero line on capacitive sensor strip
-    for (int i = 1; i <= 7; ++i) {
-        const float tx = pad.getX() + (float(i) / 8.0f) * pad.getWidth();
-        const bool isCtr = (i == 4);
-        g.setColour(juce::Colours::white.withAlpha(isCtr ? 0.22f : 0.08f));
-        if (isCtr) {
-            g.drawVerticalLine(int(tx), pad.getY() + 2.0f, pad.getBottom() - 2.0f);
-            continue;
-        }
-        g.drawVerticalLine(int(tx), pad.getY() + 2.0f, pad.getY() + 5.5f);
-        g.drawVerticalLine(int(tx), pad.getBottom() - 5.5f, pad.getBottom() - 2.0f);
-    }
+    // Subtle matte center reference groove (clean obsidian hardware surface)
+    g.setColour(juce::Colours::white.withAlpha(0.11f));
+    g.drawVerticalLine(int(pad.getCentreX()), pad.getY() + 3.0f, pad.getBottom() - 3.0f);
 
     if (touched_) {
         const float px = pad.getX() + xPos_ * pad.getWidth();
         const float glowW = 6.0f + zPos_ * 14.0f;
-        g.setColour(juce::Colour(Palette::kBandTeal).withAlpha(0.28f + zPos_ * 0.34f));
+        g.setColour(juce::Colour(Palette::kBandTeal).withAlpha(0.30f + zPos_ * 0.36f));
         g.fillRoundedRectangle(px - glowW * 0.5f, pad.getY(), glowW, pad.getHeight(), 2.0f);
         g.setColour(juce::Colours::white);
         g.fillRoundedRectangle(px - 1.2f, pad.getY() + 1.0f, 2.4f, pad.getHeight() - 2.0f, 1.0f);
     }
 
-    g.setColour(touched_ ? juce::Colour(Palette::kBandTeal) : juce::Colour(0xFF283448));
-    g.drawRoundedRectangle(outer, 2.4f, 0.9f);
+    g.setColour(touched_ ? juce::Colour(Palette::kBandTeal) : juce::Colour(0xFF233044));
+    g.drawRoundedRectangle(outer, 2.2f, 0.9f);
 
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.88f));
-    g.setFont(fontCondensed(9.5f));
+    g.setFont(fontCondensed(9.2f));
     g.drawFittedText("X / Z RIBBON", labelArea.toNearestInt(), juce::Justification::centred, 1);
 }
 
