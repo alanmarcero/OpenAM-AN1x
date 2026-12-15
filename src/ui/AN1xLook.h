@@ -2,46 +2,66 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <functional>
 
 namespace an1xui {
 
 struct Palette {
-    // Signature 1997 Yamaha AN1x Metallic Electric-Cobalt Brushed Aluminum
-    static constexpr uint32_t kCobaltHi     = 0xFF1F539E;
-    static constexpr uint32_t kCobaltMid    = 0xFF163D7A;
-    static constexpr uint32_t kCobaltDeep   = 0xFF0E2753;
-    static constexpr uint32_t kCobaltShadow = 0xFF091B3A;
+    // 1997 Yamaha AN1x matte metallic slate-indigo molded chassis
+    static constexpr uint32_t kChassisHi     = 0xFF34507F;
+    static constexpr uint32_t kChassisMid    = 0xFF28406A;
+    static constexpr uint32_t kChassisDeep   = 0xFF1D3155;
+    static constexpr uint32_t kChassisEdge   = 0xFF12203A;
+    static constexpr uint32_t kInlayBg       = 0xFF4D607D;
+    static constexpr uint32_t kInlayBorder   = 0xFF384A67;
+    static constexpr uint32_t kSceneBg       = 0xFF273C61;
 
-    // Anodized Graphite Cheek & Visor Tones
-    static constexpr uint32_t kCheekTop     = 0xFF232832;
-    static constexpr uint32_t kCheekMid     = 0xFF151921;
-    static constexpr uint32_t kCheekBot     = 0xFF0C0F15;
-    static constexpr uint32_t kHeaderTop    = 0xFF171C26;
-    static constexpr uint32_t kHeaderBot    = 0xFF0D1119;
-    static constexpr uint32_t kGlassBg      = 0xFF080C14;
+    // Iconic AN1x 4-color horizontal matrix bands
+    static constexpr uint32_t kBandDark      = 0xFF192130;
+    static constexpr uint32_t kBandBlue      = 0xFF3A5B99;
+    static constexpr uint32_t kBandTeal      = 0xFF28B795;
+    static constexpr uint32_t kBandWhite     = 0xFFE5E9EE;
+    static constexpr uint32_t kBandGold      = 0xFFC5A664;
+    static constexpr uint32_t kLogoGoldHi    = 0xFFE3CA91;
+    static constexpr uint32_t kLogoGoldLo    = 0xFFB89452;
 
-    // Silkscreen Legends & Technical Lines
-    static constexpr uint32_t kSilkBright   = 0xFFF2F6FD;
-    static constexpr uint32_t kSilkMuted    = 0xFF9FB8DE;
-    static constexpr uint32_t kSilkRule     = 0x45B7D2FA;
-    static constexpr uint32_t kChromeLight  = 0xFFDCE6F5;
-    static constexpr uint32_t kChromeDark   = 0xFF6A7D9B;
+    // Top studio bar & matte-black recessed bezels
+    static constexpr uint32_t kBarTop        = 0xFF1D212A;
+    static constexpr uint32_t kBarBot        = 0xFF11141B;
+    static constexpr uint32_t kBezelBlack    = 0xFF101318;
+    static constexpr uint32_t kBezelRim      = 0xFF29313E;
+    static constexpr uint32_t kGlassDark     = 0xFF070A0F;
 
-    // Illuminated Hardware Accents & LED Jewels
-    static constexpr uint32_t kAccentCyan   = 0xFF4FD0FF;
-    static constexpr uint32_t kAccentBlue   = 0xFF2A75E8;
-    static constexpr uint32_t kAccentAmber  = 0xFFFFBA4A;
-    static constexpr uint32_t kLedRed       = 0xFFFF3644;
-    static constexpr uint32_t kLedGreen     = 0xFF42EB7D;
+    // Silkscreen typography & rules
+    static constexpr uint32_t kSilkWhite     = 0xFFF2F5FA;
+    static constexpr uint32_t kSilkMuted     = 0xFFAEC0DB;
+    static constexpr uint32_t kSilkDark      = 0xFF101C24;
 
-    // Transreflective Backlit Lime-Chartreuse Yamaha AN1x LCD
-    static constexpr uint32_t kLcdGlowCtr   = 0xFFC5EE62;
-    static constexpr uint32_t kLcdGlowEdge  = 0xFF8BB731;
-    static constexpr uint32_t kLcdPixelOn   = 0xFF152909;
-    static constexpr uint32_t kLcdPixelShad = 0x35152909;
-    static constexpr uint32_t kLcdPixelOff  = 0x151B300C;
+    // Hardware LEDs & telemetry accents
+    static constexpr uint32_t kLedRed        = 0xFFFF2B38;
+    static constexpr uint32_t kLedGreen      = 0xFF43DB78;
+    static constexpr uint32_t kLedTeal       = 0xFF32D1A6;
+    static constexpr uint32_t kLedAmber      = 0xFFF3B14B;
+
+    // Transreflective backlit sage-green Yamaha AN1x LCD
+    static constexpr uint32_t kLcdCtr        = 0xFFB2C9A2;
+    static constexpr uint32_t kLcdEdge       = 0xFF879F79;
+    static constexpr uint32_t kLcdInk        = 0xFF1A2916;
+    static constexpr uint32_t kLcdShadow     = 0x2E142110;
+    static constexpr uint32_t kLcdGhost      = 0x151A2815;
 };
+
+juce::Font fontCondensed(float heightPx);
+juce::Font fontSemiCondensed(float heightPx);
+
+// Draw a round physical crimson/green/amber Yamaha panel LED with soft halo
+void drawRoundLed(juce::Graphics& g, float cx, float cy, float radius,
+                  juce::Colour col, bool lit, float intensity = 1.0f);
+
+// Draw a sculpted 1997 Yamaha AN1x matte-black tapered pointer knob
+void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
+                  float angleRad, bool highlighted, bool drawTicks);
 
 class AN1xLookAndFeel : public juce::LookAndFeel_V4 {
 public:
@@ -59,17 +79,24 @@ public:
                            const juce::Colour* textColourToUse) override;
 };
 
-// Sculpted tactile Yamaha AN1x hardware button with recessed key-well and physical LED jewel
+// Authentic Yamaha AN1x tactile hardware button
 class An1xButton : public juce::Component, public juce::SettableTooltipClient {
 public:
-    enum class Style { DarkKey, GroupKey, SceneKey, KeypadKey, AccentKey, UtilitySwitch };
+    enum class Style {
+        UtilitySwitch,
+        ScalePill,
+        NavArrow,
+        ScenePill,
+        GroupTile,
+        KeypadPill,
+        PerfPill
+    };
 
-    An1xButton(const juce::String& label, Style style = Style::DarkKey, bool hasLed = false);
+    An1xButton(const juce::String& label, Style style = Style::PerfPill);
 
     void setLabel(const juce::String& text) { label_ = text; repaint(); }
-    void setSubLabel(const juce::String& text) { subLabel_ = text; repaint(); }
+    void setTileColour(juce::Colour bg, juce::Colour ink) { tileBg_ = bg; tileInk_ = ink; repaint(); }
     void setLedLit(bool lit);
-    void setLedColour(juce::Colour c) { ledColour_ = c; repaint(); }
     void setActive(bool active);
     bool isLedLit() const { return ledLit_; }
 
@@ -78,24 +105,48 @@ public:
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent&) override;
-    void mouseUp(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent& e) override;
     void mouseEnter(const juce::MouseEvent&) override { hovered_ = true; repaint(); }
     void mouseExit(const juce::MouseEvent&) override  { hovered_ = false; repaint(); }
 
 private:
     juce::String label_;
-    juce::String subLabel_;
     Style style_;
-    bool hasLed_   = false;
-    bool ledLit_   = false;
-    bool active_   = false;
-    bool pressed_  = false;
-    bool hovered_  = false;
-    juce::Colour ledColour_{ Palette::kLedRed };
+    juce::Colour tileBg_{ Palette::kBandDark };
+    juce::Colour tileInk_{ Palette::kSilkWhite };
+    bool ledLit_  = false;
+    bool active_  = false;
+    bool pressed_ = false;
+    bool hovered_ = false;
 };
 
-// Sculpted 3D Pitch Bend (spring-return) or Modulation Wheel in deep recessed bay
-class WheelControl : public juce::Component {
+// Authentic 6-position Yamaha AN1x teardrop Edit Rotary selector with clickable menu rows
+class EditRotaryControl : public juce::Component, public juce::SettableTooltipClient {
+public:
+    EditRotaryControl();
+
+    void setSelectedIndex(int idx, bool notify = false);
+    int getSelectedIndex() const { return selectedIndex_; }
+
+    std::function<void(int idx0to5)> onSelect;
+
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent&) override { hoverIndex_ = -1; repaint(); }
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    int selectedIndex_ = 0;
+    int hoverIndex_    = -1;
+
+    juce::Rectangle<float> getDialRect() const;
+    juce::Rectangle<float> getRowRect(int idx) const;
+    int hitTestRow(juce::Point<float> p) const;
+};
+
+// Authentic 1997 Yamaha AN1x recessed ribbed cylindrical Pitch Bend / Modulation Wheel
+class WheelControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     WheelControl(const juce::String& name, bool springReturn);
 
@@ -118,8 +169,8 @@ private:
     float dragStartY_ = 0.0f;
 };
 
-// Authentic Yamaha AN1x X/Z Capacitive Ribbon Controller touch strip
-class RibbonControl : public juce::Component {
+// Authentic Yamaha AN1x horizontal recessed matte-black X/Z Ribbon Controller
+class RibbonControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     RibbonControl();
 
@@ -135,13 +186,8 @@ private:
     float xPos_ = 0.5f;
     float zPos_ = 0.0f;
 
+    juce::Rectangle<float> getStripRect() const;
     void updateFromMouse(const juce::MouseEvent& e);
 };
-
-// Utility helper to draw realistic recessed Torx chassis mounting screws
-void drawChassisScrew(juce::Graphics& g, float cx, float cy, float radius);
-
-// Utility helper to draw a multi-layer physical glowing LED jewel
-void drawLedJewel(juce::Graphics& g, juce::Rectangle<float> r, juce::Colour col, bool lit, float intensity = 1.0f);
 
 } // namespace an1xui

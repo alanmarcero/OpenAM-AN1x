@@ -466,8 +466,8 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     s.romFilename      = juce::File(loadedRomPath_).getFileName();
     s.statusToast      = statusToast_;
 
-    s.ledScene1 = board_.isLedLit(openan1x::AN1xBoard::LedId::Scene1);
-    s.ledScene2 = board_.isLedLit(openan1x::AN1xBoard::LedId::Scene2);
+    s.ledScene1 = s.romLoaded && board_.isLedLit(openan1x::AN1xBoard::LedId::Scene1);
+    s.ledScene2 = s.romLoaded && board_.isLedLit(openan1x::AN1xBoard::LedId::Scene2);
     static constexpr openan1x::AN1xBoard::LedId kGroupLeds[8] = {
         openan1x::AN1xBoard::LedId::PtLfo,  openan1x::AN1xBoard::LedId::SyncFm,
         openan1x::AN1xBoard::LedId::Vco1,   openan1x::AN1xBoard::LedId::Vco2,
@@ -475,7 +475,7 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
         openan1x::AN1xBoard::LedId::Vca,    openan1x::AN1xBoard::LedId::Assign
     };
     for (int i = 0; i < 8; ++i) {
-        s.ledKnobGroup[size_t(i)] = board_.isLedLit(kGroupLeds[i]);
+        s.ledKnobGroup[size_t(i)] = s.romLoaded && board_.isLedLit(kGroupLeds[i]);
     }
 
     s.peakL = board_.getPeakL();

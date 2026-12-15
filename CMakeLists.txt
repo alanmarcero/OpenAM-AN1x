@@ -11,6 +11,7 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PLUGIN_VERSION LIMIT_COUNT 1)
 string(STRIP "${PLUGIN_VERSION}" PLUGIN_VERSION)
 project(OpenAN1x VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
@@ -78,6 +79,13 @@ if(OPENAN1X_BUILD_PLUGIN)
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
         MICROPHONE_PERMISSION_ENABLED FALSE)
 
+    juce_add_binary_data(OpenAN1xFonts
+        NAMESPACE an1xfonts
+        HEADER_NAME AN1xFonts.h
+        SOURCES
+            fonts/ArchivoCondensed-Bold.ttf
+            fonts/ArchivoSemiCondensed-Bold.ttf)
+
     set(OPENAN1X_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
@@ -97,6 +105,7 @@ if(OPENAN1X_BUILD_PLUGIN)
     target_link_libraries(OpenAN1x
         PRIVATE
             an1x_core
+            OpenAN1xFonts
             juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags)
@@ -116,6 +125,7 @@ if(OPENAN1X_BUILD_PLUGIN)
             JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(OpenAN1xShot PRIVATE
             an1x_core
+            OpenAN1xFonts
             juce::juce_audio_utils
             juce::juce_recommended_config_flags)
     endif()
