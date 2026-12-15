@@ -44,8 +44,8 @@ static OpenAN1xProcessor::UiSnapshot makeDemoSnapshot() {
     return s;
 }
 
-static void verifyHardwareAndUiContracts(OpenAN1xEditor& ed) {
-    // 1. Hardware 6-position wafer switch latching & active-low readback at 0x680000
+static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor& ed) {
+    // 1. Hardware 6-position wafer switch latching, reset clearing & active-low readback at 0x680000
     {
         openan1x::AN1xBoard board;
         static constexpr uint8_t kExpectedMask[6] = {
@@ -60,7 +60,9 @@ static void verifyHardwareAndUiContracts(OpenAN1xEditor& ed) {
                 rotaOk = false;
             }
         }
-        check(rotaOk, "AN1xBoard::setRotaryPosition latches single wafer contact across Rota1..Rota6");
+        board.reset(true);
+        if (board.getRotaryPosition() != -1) rotaOk = false;
+        check(rotaOk, "AN1xBoard::setRotaryPosition latches Rota1..Rota6 and reset() clears switch matrix");
 
         // Simultaneous Scene 1 + Scene 2 (CTRL morph) sets both col 1 bit 3 & bit 2 simultaneously
         board.clearAllSwitches();
@@ -148,6 +150,67 @@ static void verifyHardwareAndUiContracts(OpenAN1xEditor& ed) {
         const auto afterPx = renderCenterPixel();
         check(dragPx != normalPx && afterPx == normalPx,
               "File drag-over overlay renders visibly over child panel (paintOverChildren)");
+    }
+
+    // 6. Standby MDSP strip hover label matches actual click action (LOAD ROM vs BYPASS/ENABLE)
+    {
+        const bool labelsOk =
+            an1xui::An1xPanel::getMdspRightLabel(false, true,  false) == "YSS233 MDSP  |  44.1 kHz" &&
+            an1xui::An1xPanel::getMdspRightLabel(false, false, false) == "YSS233 MDSP  |  44.1 kHz" &&
+            an1xui::An1xPanel::getMdspRightLabel(false, true,  true)  == "CLICK TO LOAD ROM" &&
+            an1xui::An1xPanel::getMdspRightLabel(false, false, true)  == "CLICK TO LOAD ROM" &&
+            an1xui::An1xPanel::getMdspRightLabel(true,  true,  true)  == "CLICK TO BYPASS" &&
+            an1xui::An1xPanel::getMdspRightLabel(true,  false, true)  == "CLICK TO ENABLE";
+        check(labelsOk, "MDSP strip hover prompt shows CLICK TO LOAD ROM in standby and BYPASS/ENABLE when loaded");
+    }
+
+    // 7. editRotaryPos_ clamps bounds and resets cleanly across state restore
+    {
+        juce::MemoryBlock saved;
+        proc.getStateInformation(saved);
+        proc.setEditRotaryPosition(-5);
+        const bool clampedLo = (proc.getUiSnapshot().editRotaryPos == 0);
+        proc.setEditRotaryPosition(99);
+        const bool clampedHi = (proc.getUiSnapshot().editRotaryPos == 5);
+        proc.setEditRotaryPosition(4);
+        const bool setOk = (proc.getUiSnapshot().editRotaryPos == 4);
+        proc.setStateInformation(saved.getData(), int(saved.getSize()));
+        const bool resetOk = (proc.getUiSnapshot().editRotaryPos == 0);
+        check(clampedLo && clampedHi && setOk && resetOk,
+              "editRotaryPos_ clamps to 0..5 and resets cleanly on setStateInformation");
+    }
+
+    // 8. Teardown safety while a hardware switch button inside An1xPanel is held pressed
+    {
+        auto tempEd = std::unique_ptr<OpenAN1xEditor>(static_cast<OpenAN1xEditor*>(proc.createEditor()));
+        auto* btn = dynamic_cast<an1xui::An1xButton*>(tempEd->panel().getComponentAt(75, 280));
+        const bool foundBtn = (btn != nullptr);
+        if (foundBtn) {
+            btn->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                            { 10.0f, 8.0f }, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                            btn, btn, juce::Time::getCurrentTime(), { 10.0f, 8.0f },
+                                            juce::Time::getCurrentTime(), 1, false));
+        }
+        tempEd.reset(); // Must not dereference already-destroyed sibling components during teardown
+        check(foundBtn, "OpenAN1xEditor destroys safely while a front-panel switch button is held down");
+    }
+
+    // 9. Clicking schematic EFFECT stage toggles fx_enabled via shared APVTS helper
+    {
+        const bool before = proc.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+        const auto sr = ed.panel().getSchematicRect();
+        const juce::Point<float> fxPt(sr.getX() + 190.0f, sr.getY() + 60.0f);
+        ed.panel().mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                              fxPt, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                              &ed.panel(), &ed.panel(), juce::Time::getCurrentTime(), fxPt,
+                                              juce::Time::getCurrentTime(), 1, false));
+        const bool toggled = (proc.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f) != before;
+        ed.panel().mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                              fxPt, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                              &ed.panel(), &ed.panel(), juce::Time::getCurrentTime(), fxPt,
+                                              juce::Time::getCurrentTime(), 1, false));
+        const bool restored = (proc.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f) == before;
+        check(toggled && restored, "Schematic EFFECT click toggles fx_enabled cleanly via shared helper");
     }
 }
 
@@ -265,7 +328,7 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<OpenAN1xEditor> ed(static_cast<OpenAN1xEditor*>(proc.createEditor()));
     verifyLayoutInvariants(*ed);
-    verifyHardwareAndUiContracts(*ed);
+    verifyHardwareAndUiContracts(proc, *ed);
 
     if (demoMode && !hasLiveRom) {
         for (int n : kChord) proc.keyboardState.noteOn(1, n, 0.85f);

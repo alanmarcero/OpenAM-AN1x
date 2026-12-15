@@ -41,6 +41,7 @@ public:
     juce::Rectangle<float> getSchematicRect() const { return schematicRect_; }
     juce::Rectangle<float> getMdspStripRect() const { return mdspStripRect_; }
     int hitTestSchematicStage(juce::Point<float> p) const;
+    static juce::String getMdspRightLabel(bool romLoaded, bool fxActive, bool hovered);
 
 private:
     OpenAN1xProcessor& processor_;
@@ -110,10 +111,13 @@ private:
     bool fxActive_ = true;
     bool previewOverride_ = false;
     bool hasSyncedOnce_ = false;
+    bool shuttingDown_ = false;
 
     void buildMatteGrainTexture();
     void openRomChooser();
     void openPatchBrowser(juce::Component* target);
+    void toggleMdspEffects();
+    void applySnapshotToControls(float activeKnobNorm);
     void pulseHardwareSwitch(openan1x::AN1xBoard::SwitchId sw);
     void bindHardwareSwitch(std::unique_ptr<An1xButton>& btn,
                             openan1x::AN1xBoard::SwitchId sw);

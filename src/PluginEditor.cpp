@@ -133,13 +133,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     fxToggleBtn_ = std::make_unique<An1xButton>("FX ON", An1xButton::Style::UtilitySwitch);
     fxToggleBtn_->setTooltip("Toggle Yamaha YSS233 MDSP Stereo Effects (Variation, Delay, Reverb, EQ)");
     fxToggleBtn_->setActive(true);
-    fxToggleBtn_->onClick = [this] {
-        if (auto* p = processor_.apvts.getParameter("fx_enabled")) {
-            const bool cur = p->getValue() > 0.5f;
-            p->setValueNotifyingHost(cur ? 0.0f : 1.0f);
-            syncFromProcessor();
-        }
-    };
+    fxToggleBtn_->onClick = [this] { toggleMdspEffects(); };
     addAndMakeVisible(*fxToggleBtn_);
 
     panicBtn_ = std::make_unique<An1xButton>("PANIC", An1xButton::Style::UtilitySwitch);
@@ -274,6 +268,8 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 }
 
 An1xPanel::~An1xPanel() {
+    shuttingDown_ = true;
+    fileChooser_.reset();
     masterSlider_.removeMouseListener(&knobHoverListener_);
     for (auto& k : knobs_) k.removeMouseListener(&knobHoverListener_);
     setLookAndFeel(nullptr);
@@ -307,8 +303,15 @@ void An1xPanel::pulseHardwareSwitch(SwitchId sw) {
 void An1xPanel::bindHardwareSwitch(std::unique_ptr<An1xButton>& btn, SwitchId sw) {
     btn->onStateChange = [this, sw](bool down) {
         processor_.setPanelSwitch(sw, down);
-        syncFromProcessor();
+        if (!shuttingDown_) syncFromProcessor();
     };
+}
+
+void An1xPanel::toggleMdspEffects() {
+    auto* param = processor_.apvts.getParameter("fx_enabled");
+    if (param == nullptr) return;
+    param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+    syncFromProcessor();
 }
 
 void An1xPanel::setCurrentScale(float scale) {
@@ -442,15 +445,7 @@ bool An1xPanel::snapshotDiffersForPaint(const OpenAN1xProcessor::UiSnapshot& a,
     return false;
 }
 
-void An1xPanel::syncFromProcessor() {
-    if (previewOverride_) return;
-    const auto nextSnap = processor_.getUiSnapshot();
-    const bool nextFx = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
-    const bool panelChanged = !hasSyncedOnce_ || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
-    snap_ = nextSnap;
-    fxActive_ = nextFx;
-    hasSyncedOnce_ = true;
-
+void An1xPanel::applySnapshotToControls(float activeKnobNorm) {
     AN1xLcdView::State ls;
     ls.text           = snap_.lcdText;
     ls.cgram          = snap_.cgram;
@@ -461,7 +456,7 @@ void An1xPanel::syncFromProcessor() {
     ls.dualVop3       = snap_.dualVop3;
     ls.fxActive       = fxActive_;
     ls.voiceNum       = snap_.currentVoice;
-    ls.activeKnobNorm = float(knobs_[size_t(std::clamp(lastMovedKnob_, 0, 7))].getValue());
+    ls.activeKnobNorm = activeKnobNorm;
     ls.toast          = snap_.statusToast;
     lcdView_.setState(ls);
 
@@ -475,6 +470,19 @@ void An1xPanel::syncFromProcessor() {
     editRotary_.setSelectedIndex(snap_.editRotaryPos, false);
     fxToggleBtn_->setLabel(fxActive_ ? "FX ON" : "FX OFF");
     fxToggleBtn_->setActive(fxActive_);
+}
+
+void An1xPanel::syncFromProcessor() {
+    if (previewOverride_) return;
+    const auto nextSnap = processor_.getUiSnapshot();
+    const bool nextFx = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+    const bool panelChanged = !hasSyncedOnce_ || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
+    snap_ = nextSnap;
+    fxActive_ = nextFx;
+    hasSyncedOnce_ = true;
+
+    const float activeKnob = float(knobs_[size_t(std::clamp(lastMovedKnob_, 0, 7))].getValue());
+    applySnapshotToControls(activeKnob);
     if (panelChanged) repaint();
 }
 
@@ -487,29 +495,7 @@ void An1xPanel::applyPreviewSnapshot(const OpenAN1xProcessor::UiSnapshot& snap,
         knobs_[size_t(i)].setValue(knobValues[size_t(i)], juce::dontSendNotification);
     }
     masterSlider_.setValue(0.92, juce::dontSendNotification);
-
-    AN1xLcdView::State ls;
-    ls.text           = snap_.lcdText;
-    ls.cgram          = snap_.cgram;
-    ls.displayOn      = snap_.displayOn;
-    ls.romLoaded      = snap_.romLoaded;
-    ls.scene1         = snap_.ledScene1;
-    ls.scene2         = snap_.ledScene2;
-    ls.dualVop3       = snap_.dualVop3;
-    ls.fxActive       = true;
-    ls.voiceNum       = snap_.currentVoice;
-    ls.activeKnobNorm = knobValues[5];
-    ls.toast          = snap_.statusToast;
-    lcdView_.setState(ls);
-
-    for (int i = 0; i < 8; ++i) {
-        const int ledIdx = kGroupTiles[size_t(i)].ledIndex;
-        groupBtns_[size_t(i)]->setLedLit(snap_.ledKnobGroup[size_t(ledIdx)]);
-    }
-    loadRomBtn_->setPromptHighlight(!snap_.romLoaded);
-    sceneCtrlBtn_->setActive(snap_.romLoaded && snap_.ledScene1 && snap_.ledScene2);
-    fxToggleBtn_->setLabel("FX ON");
-    fxToggleBtn_->setActive(true);
+    applySnapshotToControls(knobValues[5]);
     repaint();
 }
 
@@ -558,19 +544,13 @@ void An1xPanel::mouseDown(const juce::MouseEvent& e) {
     }
     if (mdspStripRect_.contains(e.position)) {
         if (!snap_.romLoaded) { openRomChooser(); return; }
-        if (auto* p = processor_.apvts.getParameter("fx_enabled")) {
-            p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
-            syncFromProcessor();
-        }
+        toggleMdspEffects();
         return;
     }
     const int stage = hitTestSchematicStage(e.position);
     if (stage < 0) return;
     if (stage == 4) {
-        if (auto* p = processor_.apvts.getParameter("fx_enabled")) {
-            p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
-            syncFromProcessor();
-        }
+        toggleMdspEffects();
         return;
     }
     const int cur = getActiveKnobGroupIndex();
@@ -594,18 +574,20 @@ void An1xPanel::openRomChooser() {
         juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
         "*.bin;*.zip;*.rom;*.syx");
 
+    juce::Component::SafePointer<An1xPanel> safeThis(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this](const juce::FileChooser& fc) {
+        [safeThis](const juce::FileChooser& fc) {
+            if (safeThis == nullptr || safeThis->shuttingDown_) return;
             const auto f = fc.getResult();
             if (!f.existsAsFile()) return;
             if (f.hasFileExtension(".syx")) {
-                processor_.loadSysexFromFile(f);
+                safeThis->processor_.loadSysexFromFile(f);
             }
             if (!f.hasFileExtension(".syx")) {
-                processor_.loadRomFromFile(f, true);
+                safeThis->processor_.loadRomFromFile(f, true);
             }
-            previewOverride_ = false;
-            syncFromProcessor();
+            safeThis->previewOverride_ = false;
+            safeThis->syncFromProcessor();
         });
 }
 
@@ -625,11 +607,12 @@ void An1xPanel::openPatchBrowser(juce::Component* target) {
         root.addSubMenu(juce::String::formatted("Voices %03d - %03d", start + 1, start + 16), sub);
     }
 
+    juce::Component::SafePointer<An1xPanel> safeThis(this);
     root.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target),
-        [this](int res) {
-            if (res < 1 || res > 128) return;
-            processor_.setCurrentProgram(res - 1);
-            syncFromProcessor();
+        [safeThis](int res) {
+            if (safeThis == nullptr || safeThis->shuttingDown_ || res < 1 || res > 128) return;
+            safeThis->processor_.setCurrentProgram(res - 1);
+            safeThis->syncFromProcessor();
         });
 }
 
@@ -1020,8 +1003,8 @@ void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const 
     g.setColour(juce::Colour(Palette::kInlayBorder));
     g.drawRoundedRectangle(inlay, 3.0f, 1.0f);
 
-    // VOLUME recessed black square pocket (x = 38..112, y = 72..196)
-    const auto volBox = juce::Rectangle<float>(38.0f, 72.0f, 74.0f, 126.0f);
+    // VOLUME recessed black square pocket (x = 38..112, y = 72..200, flush with Row 1 knob cards)
+    const auto volBox = juce::Rectangle<float>(38.0f, 72.0f, 74.0f, 128.0f);
     g.setColour(juce::Colour(Palette::kBezelBlack));
     g.fillRoundedRectangle(volBox, 3.0f);
     g.setColour(juce::Colour(Palette::kBezelRim));
@@ -1074,6 +1057,12 @@ void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const 
 // Zone B: Unified Matte-Black Bezel (Knob Parameter Group + LCD + MDSP FX)
 // -----------------------------------------------------------------------------
 
+juce::String An1xPanel::getMdspRightLabel(bool romLoaded, bool fxActive, bool hovered) {
+    if (!hovered) return "YSS233 MDSP  |  44.1 kHz";
+    if (!romLoaded) return "CLICK TO LOAD ROM";
+    return fxActive ? "CLICK TO BYPASS" : "CLICK TO ENABLE";
+}
+
 void An1xPanel::drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) const {
     g.setColour(juce::Colour(Palette::kGlassDark));
     g.fillRoundedRectangle(strip, 3.5f);
@@ -1097,23 +1086,31 @@ void An1xPanel::drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) c
             : juce::String("MDSP BYPASS"));
     g.setColour(fxLive ? juce::Colour(Palette::kLcdCtr) : juce::Colour(Palette::kSilkMuted));
     g.setFont(fontSemiCondensed(10.6f));
-    g.drawFittedText(variText, topRow.withTrimmedLeft(13.0f).withTrimmedRight(115.0f).toNearestInt(),
+    g.drawFittedText(variText, topRow.withTrimmedLeft(13.0f).withTrimmedRight(124.0f).toNearestInt(),
                      juce::Justification::centredLeft, 1);
 
     g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.76f));
     g.setFont(fontCondensed(8.8f));
-    g.drawFittedText(hoverMdspStrip_ ? (fxActive_ ? "CLICK TO BYPASS" : "CLICK TO ENABLE") : "YSS233 MDSP  |  44.1 kHz",
-                     topRow.toNearestInt(), juce::Justification::centredRight, 1);
+    g.drawFittedText(getMdspRightLabel(snap_.romLoaded, fxActive_, hoverMdspStrip_),
+                     topRow.withTrimmedLeft(topRow.getWidth() - 122.0f).toNearestInt(),
+                     juce::Justification::centredRight, 1);
 
-    // Bottom row: Delay & Reverb send readouts with compact hardware level meters
-    auto drawSendMeter = [&](float sx, const char* lbl, uint8_t val) {
+    // Bottom row: symmetric Delay & Reverb send readouts balanced across full strip width
+    constexpr float kColGap = 18.0f;
+    const float colW = (botRow.getWidth() - kColGap) * 0.5f;
+    auto drawSendMeter = [&](juce::Rectangle<float> col, const char* lbl, uint8_t val) {
+        constexpr float kLblW = 24.0f;
+        constexpr float kValW = 24.0f;
+        constexpr float kPad  = 4.0f;
+
         g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.84f));
         g.setFont(fontCondensed(8.8f));
-        g.drawText(lbl, int(sx), int(botRow.getY()), 24, int(botRow.getHeight()), juce::Justification::centredLeft);
+        g.drawText(lbl, int(col.getX()), int(col.getY()), int(kLblW), int(col.getHeight()),
+                   juce::Justification::centredLeft);
 
-        const float bx = sx + 25.0f;
-        const float bw = 72.0f;
-        const float by = botRow.getCentreY() - 2.5f;
+        const float bx = col.getX() + kLblW + 2.0f;
+        const float bw = col.getWidth() - kLblW - kValW - kPad - 2.0f;
+        const float by = col.getCentreY() - 2.5f;
         g.setColour(juce::Colour(0xFF1A2433));
         g.fillRoundedRectangle(bx, by, bw, 5.0f, 1.5f);
         if (fxLive && val > 0) {
@@ -1124,11 +1121,11 @@ void An1xPanel::drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) c
 
         g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(fxLive ? 0.88f : 0.45f));
         g.setFont(fontCondensed(9.0f));
-        g.drawText(juce::String(int(val)), int(bx + bw + 5.0f), int(botRow.getY()), 24, int(botRow.getHeight()),
-                   juce::Justification::centredLeft);
+        g.drawText(juce::String(int(val)), int(col.getRight() - kValW), int(col.getY()),
+                   int(kValW), int(col.getHeight()), juce::Justification::centredRight);
     };
-    drawSendMeter(botRow.getX(), "DLY", snap_.delayLvl);
-    drawSendMeter(botRow.getX() + 148.0f, "REV", snap_.revLvl);
+    drawSendMeter(botRow.withWidth(colW), "DLY", snap_.delayLvl);
+    drawSendMeter(botRow.withTrimmedLeft(colW + kColGap), "REV", snap_.revLvl);
 }
 
 void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
