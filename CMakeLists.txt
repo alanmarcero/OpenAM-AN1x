@@ -83,6 +83,7 @@ if(OPENAN1X_BUILD_PLUGIN)
         src/PluginEditor.cpp
         src/ui/AN1xLcdView.cpp
         src/ui/AN1xLook.cpp
+        src/ui/An1xKeyboard.cpp
     )
 
     target_sources(OpenAN1x PRIVATE ${OPENAN1X_PLUGIN_SOURCES})

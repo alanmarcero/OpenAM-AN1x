@@ -28,11 +28,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Select VCF Knob Group first, set musical knob angles, then load Voice 004 ('MajorBrass 004')
-    // so both the red VCF LED and 'MajorBrass  004' LCD display shine simultaneously!
+    // Select VCF Knob Group first, set musical knob angles, then send MIDI PC 3 ('MajorBrass 004')
+    // so BOTH the glowing red VCF LED (and VCF signal-flow block) AND 'MajorBrass  004' LCD shine together!
     proc.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Vcf, true);
     proc.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Vcf, false);
-    static constexpr float kDemoKnobs[8] = { 0.18f, 0.48f, 0.72f, 0.38f, 0.62f, 0.68f, 0.36f, 0.14f };
+    static constexpr float kDemoKnobs[8] = { 0.16f, 0.48f, 0.76f, 0.34f, 0.64f, 0.72f, 0.38f, 0.18f };
     for (int i = 0; i < 8; ++i) {
         if (auto* p = proc.apvts.getParameter("knob_" + juce::String(i + 1))) {
             p->setValueNotifyingHost(kDemoKnobs[i]);
@@ -40,11 +40,11 @@ int main(int argc, char** argv) {
     }
     proc.setCurrentProgram(3); // Voice 004: MajorBrass 004
 
-    // Play a rich 6-note stereo brass chord across BOTH VOP3 #1 & VOP3 #2 so voice LEDs & meters light up!
+    // Play a lush 7-note Cm9 brass chord (with both white & black keys!) across Dual-VOP3 #1 & #2
     juce::AudioBuffer<float> buf(2, 256);
     float peak = 0.0f;
-    static constexpr int kChord[6] = { 48, 55, 60, 64, 67, 71 };
-    for (int b = 0; b < 45; ++b) {
+    static constexpr int kChord[7] = { 48, 55, 60, 62, 63, 67, 70 }; // C3 G3 C4 D4 Eb4 G4 Bb4
+    for (int b = 0; b < 64; ++b) {
         juce::MidiBuffer midi;
         if (b == 1) {
             for (int n : kChord) {
@@ -57,6 +57,9 @@ int main(int argc, char** argv) {
         peak = juce::jmax(peak, buf.getMagnitude(0, 256));
     }
     check(peak > 0.05f && peak <= 1.0f, "Audio output rendered cleanly through JUCE processBlock");
+    auto snapAfter = proc.getUiSnapshot();
+    std::printf("  Live LCD: '%s' | VCF LED=%d | ASSIGN LED=%d\n",
+                snapAfter.lcdText.toRawUTF8(), int(snapAfter.ledKnobGroup[5]), int(snapAfter.ledKnobGroup[7]));
 
     // Verify DAW state serialization & restore (full 256KB SRAM + APVTS params)
     juce::MemoryBlock state;

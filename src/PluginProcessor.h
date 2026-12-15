@@ -29,10 +29,11 @@ public:
         bool ledScene2 = false;
         std::array<bool, 8> ledKnobGroup{}; // PtLfo, SyncFm, Vco1, Vco2, MixVcf, Vcf, Vca, Assign
 
-        // Live audio & 10-voice VOP3 telemetry
+        // Live audio, 10-voice VOP3 telemetry, and real-time waveform scope
         float peakL = 0.0f;
         float peakR = 0.0f;
         std::array<float, 10> voiceLevels{};
+        std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
 
         // Live MDSP FX summary synced from AN1x Edit Buffer
         uint8_t variType = 0;
