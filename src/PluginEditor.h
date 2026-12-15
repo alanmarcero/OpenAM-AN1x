@@ -31,6 +31,7 @@ public:
     void syncFromProcessor();
     void applyPreviewSnapshot(const OpenAN1xProcessor::UiSnapshot& snap,
                               const std::array<float, 8>& knobValues);
+    void clearPreviewOverride() { previewOverride_ = false; }
     void setCurrentScale(float scale);
 
     std::function<void(float)> onScaleRequest;
@@ -38,10 +39,14 @@ public:
     // Exposed for automated layout/overlap & interaction verification in headless snapshot tests
     std::vector<juce::Rectangle<int>> getInteractiveChildBounds() const;
     int getLastMovedKnob() const { return lastMovedKnob_; }
+    juce::Rectangle<float> getPresetBarRect() const { return presetBarRect_; }
     juce::Rectangle<float> getSchematicRect() const { return schematicRect_; }
     juce::Rectangle<float> getMdspStripRect() const { return mdspStripRect_; }
     int hitTestSchematicStage(juce::Point<float> p) const;
     static juce::String getMdspRightLabel(bool romLoaded, bool fxActive, bool hovered);
+    juce::PopupMenu::Options makePatchBrowserOptions(juce::Component* target,
+                                                     juce::Rectangle<int> localAnchor = {}) const;
+    void openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor = {});
 
 private:
     OpenAN1xProcessor& processor_;
@@ -115,7 +120,6 @@ private:
 
     void buildMatteGrainTexture();
     void openRomChooser();
-    void openPatchBrowser(juce::Component* target);
     void toggleMdspEffects();
     void applySnapshotToControls(float activeKnobNorm);
     void pulseHardwareSwitch(openan1x::AN1xBoard::SwitchId sw);
@@ -156,6 +160,12 @@ public:
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
+
+    struct DroppedFilePlan {
+        juce::StringArray romFiles;
+        juce::StringArray sysexFiles;
+    };
+    static DroppedFilePlan classifyDroppedFiles(const juce::StringArray& files);
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void fileDragEnter(const juce::StringArray&, int, int) override { dragOver_ = true; repaint(); }

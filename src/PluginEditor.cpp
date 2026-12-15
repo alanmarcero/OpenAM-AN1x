@@ -269,6 +269,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
 An1xPanel::~An1xPanel() {
     shuttingDown_ = true;
+    juce::PopupMenu::dismissAllActiveMenus();
     fileChooser_.reset();
     masterSlider_.removeMouseListener(&knobHoverListener_);
     for (auto& k : knobs_) k.removeMouseListener(&knobHoverListener_);
@@ -537,8 +538,9 @@ void An1xPanel::mouseExit(const juce::MouseEvent&) {
 }
 
 void An1xPanel::mouseDown(const juce::MouseEvent& e) {
-    if (presetBarRect_.withTrimmedRight(52.0f).contains(e.position)) {
-        if (snap_.romLoaded) { openPatchBrowser(this); return; }
+    const auto presetClickArea = presetBarRect_.withTrimmedRight(52.0f);
+    if (presetClickArea.contains(e.position)) {
+        if (snap_.romLoaded) { openPatchBrowser(this, presetClickArea.toNearestInt()); return; }
         openRomChooser();
         return;
     }
@@ -591,11 +593,24 @@ void An1xPanel::openRomChooser() {
         });
 }
 
-void An1xPanel::openPatchBrowser(juce::Component* target) {
+juce::PopupMenu::Options An1xPanel::makePatchBrowserOptions(juce::Component* target,
+                                                            juce::Rectangle<int> localAnchor) const {
+    auto* self = const_cast<An1xPanel*>(this);
+    auto opts = juce::PopupMenu::Options()
+        .withTargetComponent(target != nullptr ? target : self)
+        .withDeletionCheck(*self);
+    if (!localAnchor.isEmpty()) {
+        opts = opts.withTargetScreenArea(localAreaToGlobal(localAnchor));
+    }
+    return opts;
+}
+
+void An1xPanel::openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor) {
     const auto names = processor_.getAllVoiceNames();
     const int current = processor_.getCurrentProgram();
 
     juce::PopupMenu root;
+    root.setLookAndFeel(&lookAndFeel_);
     root.addSectionHeader("Yamaha AN1x - 128 Voices (Live SRAM)");
     for (int bank = 0; bank < 8; ++bank) {
         juce::PopupMenu sub;
@@ -608,7 +623,7 @@ void An1xPanel::openPatchBrowser(juce::Component* target) {
     }
 
     juce::Component::SafePointer<An1xPanel> safeThis(this);
-    root.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target),
+    root.showMenuAsync(makePatchBrowserOptions(target, localAnchor),
         [safeThis](int res) {
             if (safeThis == nullptr || safeThis->shuttingDown_ || res < 1 || res > 128) return;
             safeThis->processor_.setCurrentProgram(res - 1);
@@ -1345,6 +1360,22 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     g.setFont(fontCondensed(8.2f));
     g.drawText("CTRL", int(r.getX()), int(r.getY()), 34, 10, juce::Justification::centredLeft);
 
+    // 4 main synthesis stage boxes
+    const float boxY = r.getY() + 38.0f;
+    const float boxH = 66.0f;
+    const juce::Rectangle<float> vcoBox(r.getX(),          boxY, 52.0f, boxH);
+    const juce::Rectangle<float> vcfBox(r.getX() + 57.0f,  boxY, 55.0f, boxH);
+    const juce::Rectangle<float> vcaBox(r.getX() + 117.0f, boxY, 44.0f, boxH);
+    const juce::Rectangle<float> fxBox (r.getX() + 166.0f, boxY, 52.0f, boxH);
+
+    // Vertical modulation tap stems from CTRL bus into each stage (behind PEG/LFO2/LFO1 badges)
+    g.setColour(busFill.withAlpha(0.72f));
+    for (float sx : { vcoBox.getCentreX(), vcfBox.getCentreX(), vcaBox.getCentreX(), fxBox.getCentreX() }) {
+        g.drawVerticalLine(int(sx), ctrlBar.getBottom(), boxY);
+        g.drawLine(sx - 2.0f, boxY - 2.6f, sx, boxY, 1.0f);
+        g.drawLine(sx + 2.0f, boxY - 2.6f, sx, boxY, 1.0f);
+    }
+
     // PEG / LFO2 / LFO1 dark modulation sub-blocks directly below CTRL bus
     const float modY = r.getY() + 21.0f;
     auto drawModTag = [&](float mx, float mw, const char* lbl) {
@@ -1357,22 +1388,6 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     drawModTag(r.getX() + 2.0f,  26.0f, "PEG");
     drawModTag(r.getX() + 34.0f, 28.0f, "LFO2");
     drawModTag(r.getX() + 68.0f, 82.0f, "LFO1");
-
-    // 4 main synthesis stage boxes
-    const float boxY = r.getY() + 38.0f;
-    const float boxH = 66.0f;
-    const juce::Rectangle<float> vcoBox(r.getX(),          boxY, 52.0f, boxH);
-    const juce::Rectangle<float> vcfBox(r.getX() + 57.0f,  boxY, 55.0f, boxH);
-    const juce::Rectangle<float> vcaBox(r.getX() + 117.0f, boxY, 44.0f, boxH);
-    const juce::Rectangle<float> fxBox (r.getX() + 166.0f, boxY, 52.0f, boxH);
-
-    // Vertical modulation tap stems from CTRL bus into each stage with tiny arrowheads
-    g.setColour(busFill.withAlpha(0.72f));
-    for (float sx : { vcoBox.getCentreX(), vcfBox.getCentreX(), vcaBox.getCentreX(), fxBox.getCentreX() }) {
-        g.drawVerticalLine(int(sx), ctrlBar.getBottom(), boxY);
-        g.drawLine(sx - 2.0f, boxY - 2.6f, sx, boxY, 1.0f);
-        g.drawLine(sx + 2.0f, boxY - 2.6f, sx, boxY, 1.0f);
-    }
 
     auto drawStageBox = [&](juce::Rectangle<float> b, const char* title, bool lit, bool hov) {
         g.setColour(lit ? litCol.withAlpha(hov ? 0.34f : 0.24f)
@@ -1565,22 +1580,37 @@ void OpenAN1xEditor::timerCallback() {
     syncFromProcessor();
 }
 
-bool OpenAN1xEditor::isInterestedInFileDrag(const juce::StringArray& files) {
+OpenAN1xEditor::DroppedFilePlan OpenAN1xEditor::classifyDroppedFiles(const juce::StringArray& files) {
+    DroppedFilePlan plan;
     for (const auto& f : files) {
-        if (juce::File(f).hasFileExtension(".bin;.zip;.rom;.syx")) return true;
+        const juce::File file(f);
+        if (file.hasFileExtension(".bin;.zip;.rom")) {
+            plan.romFiles.add(f);
+            continue;
+        }
+        if (file.hasFileExtension(".syx")) {
+            plan.sysexFiles.add(f);
+        }
     }
-    return false;
+    return plan;
+}
+
+bool OpenAN1xEditor::isInterestedInFileDrag(const juce::StringArray& files) {
+    const auto plan = classifyDroppedFiles(files);
+    return !plan.romFiles.isEmpty() || !plan.sysexFiles.isEmpty();
 }
 
 void OpenAN1xEditor::filesDropped(const juce::StringArray& files, int, int) {
     dragOver_ = false;
-    for (const auto& f : files) {
-        const juce::File file(f);
-        if (file.hasFileExtension(".syx")) {
-            processor_.loadSysexFromFile(file);
-            continue;
-        }
-        processor_.loadRomFromFile(file, true);
+    const auto plan = classifyDroppedFiles(files);
+    for (const auto& f : plan.romFiles) {
+        processor_.loadRomFromFile(juce::File(f), true);
+    }
+    for (const auto& f : plan.sysexFiles) {
+        processor_.loadSysexFromFile(juce::File(f));
+    }
+    if (!plan.romFiles.isEmpty() || !plan.sysexFiles.isEmpty()) {
+        panel_.clearPreviewOverride();
     }
     syncFromProcessor();
     repaint();
