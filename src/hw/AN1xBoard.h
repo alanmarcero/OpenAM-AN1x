@@ -1,0 +1,189 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#pragma once
+
+#include "H83002.h"
+#include "Vop3Dsp.h"
+#include "MdspEffects.h"
+#include "AN1xLcd.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace openan1x {
+
+// Complete Yamaha AN1x DM-Board & Panel Hardware Emulator:
+//   - Hitachi HD6413002 (H8/3002) @ 16.000 MHz
+//   - 1 MB OS & Preset ROM (0x000000..0x0FFFFF)
+//   - 256 KB Battery-Backed SRAM (0x200000..0x23FFFF)
+//   - Dual Yamaha YSS236-F ("VOP3") Synthesis DSPs (0x440000 & 0x480000) @ 48 kHz
+//   - Yamaha YSS233-F ("MDSP") Stereo Multi-Effects DSP (0x400000) @ 48 kHz
+//   - Bit-banged HD44780 Custom 15-Char + Icon LCD
+//   - 8x8 Front-Panel Switch Matrix (0x680000), LED Matrix (0x23C945), 16-ch 10-bit ADC
+class AN1xBoard : public H8Bus {
+public:
+    static constexpr size_t kRomSize     = 1024 * 1024; // 1 MiB
+    static constexpr size_t kSramSize    = 256 * 1024;  // 256 KiB
+    // Yamaha AN1x master DSP crystal = 22.5792 MHz / 512 steps = 44,100 Hz
+    static constexpr double kInternalSr  = 44100.0;
+    static constexpr double kCpuPerSamp  = H83002::kClockHz / kInternalSr; // 362.8118...
+
+    AN1xBoard();
+
+    // Load 1 MB AN1x ROM (auto-detects raw big-endian vs 16-bit byte-swapped EPROM dump).
+    // Also reconstructs the VOP3 1 Mbit Table Mask ROM from 0x0E496C.
+    bool loadRom(const uint8_t* data, size_t size);
+    bool isRomLoaded() const { return romLoaded_; }
+
+    // Cold boot (optional: hold diagnostic keys at power-on)
+    void reset(bool preserveNvram = false);
+    // Restore all 128 factory voices & patterns from ROM into SRAM and reboot
+    void factoryReset();
+
+    // Run until AN1x OS finishes boot and reaches main Voice Play screen (or maxSamples)
+    void bootToReady(int maxSamples = 288000);
+
+    // Real-time audio rendering at host sample rate (resamples cleanly from native 48 kHz)
+    void setHostSampleRate(double sr);
+    void renderAudio(float* outL, float* outR, int numSamples);
+
+    // Step exactly one native 48 kHz sample (333.33 H8 cycles + Dual VOP3 + MDSP)
+    void stepSample48k(float& outL, float& outR);
+
+    // Hardware MIDI Input (goes straight into H8/3002 SCI1 UART @ 31,250 bps)
+    void sendMidiByte(uint8_t b);
+    void sendMidiMessage(const uint8_t* data, size_t len);
+    std::vector<uint8_t> drainMidiOut();
+
+    // Exact AN1x Front-Panel Switch IDs mapped to hardware (Port 6 col, 0x680000 bit)
+    enum class SwitchId : uint8_t {
+        Scene1, Scene2,
+        PtLfo, SyncFm, Vco1, Vco2, MixVcf, Vcf, Vca, Assign,
+        Knob1, Knob2, Knob3, Knob4, Knob5, Knob6, Knob7, Knob8,
+        Ten0, Ten1, Ten2, Ten3, Ten4, Ten5, Ten6, Ten7, Ten8, Ten9,
+        PgDec, PgInc,
+        Store, Layer, Portamento, ArpSeq,
+        Rota1, Rota2, Rota3, Rota4, Rota5, Rota6
+    };
+
+    // Exact AN1x Front-Panel LEDs decoded from firmware RAM 0x23C945..0x23C94C
+    enum class LedId : uint8_t {
+        Scene1, Scene2,
+        PtLfo, SyncFm, Vco1, Vco2, MixVcf, Vcf, Vca, Assign
+    };
+
+    // Exact 16-channel AN1x 10-bit ADC assignments (Port B bit 3 mux + H8 AN0..AN7)
+    enum class AdcChannel : uint8_t {
+        RibbonZ    = 0,  // CC 12 (0 = untouched)
+        RibbonX    = 1,  // CC 13 (1023 = untouched, 890..0 = left..right)
+        Aftertouch = 2,  // Channel pressure (0..1023)
+        Battery    = 3,  // Lithium backup cell (~634 = 3.10 V)
+        FootVolume = 4,  // CC 7 (1023 = full open)
+        FootCtrl   = 5,  // CC 4
+        PitchBend  = 6,  // 512 = center
+        ModWheel   = 7,  // CC 1 (0..1023)
+        Knob8      = 8,  // Front-panel Knob 8
+        Knob7      = 9,  // Front-panel Knob 7
+        Knob6      = 10, // Front-panel Knob 6
+        Knob5      = 11, // Front-panel Knob 5
+        Knob1      = 12, // Front-panel Knob 1
+        Knob2      = 13, // Front-panel Knob 2
+        Knob3      = 14, // Front-panel Knob 3
+        Knob4      = 15, // Front-panel Knob 4
+    };
+
+    // Front Panel Switch Matrix (64 switches across 8 columns x 8 bits)
+    void setSwitch(int col, int bit, bool pressed);
+    void setPanelSwitch(SwitchId sw, bool pressed);
+    void clearAllSwitches();
+    // Cold boot into the built-in Yamaha AN1x Factory Diagnostic Test Mode (holds Ten0 + PgDec + PgInc)
+    void bootDiagnosticMode();
+
+    // 16-channel 10-bit A/D inputs (knobs, wheels, ribbon X/Z, pedals, battery)
+    void     setAdcChannel(int ch0to15, uint16_t val10Bit);
+    uint16_t getAdcChannel(int ch0to15) const { return adcValues_[size_t(ch0to15 & 15)]; }
+    void     setKnob(int knob0to7, float norm0to1);
+    void     setPitchBend(float normMinus1ToPlus1);
+    void     setModWheel(float norm0to1);
+    void     setRibbon(float x0to1, float z0to1, bool touched);
+
+    // Live hardware state inspection for UI & tests
+    std::string getLcdText() const { return lcd_.getText(); }
+    const AN1xLcd& getLcd() const { return lcd_; }
+    const H83002&  getCpu() const { return cpu_; }
+    const Vop3Dsp& getVop3(int idx) const { return vop3_[idx & 1]; }
+    Vop3Dsp&       getVop3Mutable(int idx) { return vop3_[idx & 1]; }
+    const MdspEffects& getMdsp() const { return mdsp_; }
+    MdspEffects&       getMdspMutable() { return mdsp_; }
+
+    uint8_t readSram(uint32_t offset) const { return sram_[offset & (kSramSize - 1)]; }
+    void    writeSram(uint32_t offset, uint8_t val) { sram_[offset & (kSramSize - 1)] = val; }
+    const std::vector<uint8_t>& getSram() const { return sram_; }
+    void    loadSram(const uint8_t* data, size_t len);
+
+    // Read live LED matrix state directly from AN1x firmware RAM (0x23C945..0x23C94C)
+    uint8_t getLedByte(int col) const { return sram_[0x3C945u + (col & 7)]; }
+    bool    isLedLit(LedId led) const;
+
+    // Live per-voice VCA activity level (0..1) for Voices 0..4 (VOP3 #1) and 5..9 (VOP3 #2)
+    float   getVoiceLevel(int voice0to9) const { return voiceLevels_[size_t(std::clamp(voice0to9, 0, 9))]; }
+
+    // Read active voice number & patch names directly from AN1x SRAM
+    int         getCurrentVoiceNumber() const;
+    std::string getCurrentVoiceName() const;
+    std::string getVoiceName(int voice0to127) const;
+    uint8_t     getDualVop3Flag() const { return sram_[0x3CBC3u]; }
+
+    // Audio gain / diagnostics
+    void  setMasterGain(float g) { masterGain_ = g; }
+    float getMasterGain() const { return masterGain_; }
+    void  setEffectsEnabled(bool en) { fxEnabled_ = en; }
+    bool  getEffectsEnabled() const { return fxEnabled_; }
+    float getPeakL() const { return peakL_; }
+    float getPeakR() const { return peakR_; }
+    void  decayMeters();
+
+    // H8Bus implementation
+    uint8_t  read8(uint32_t addr) override;
+    void     write8(uint32_t addr, uint8_t val) override;
+    uint16_t read16(uint32_t addr) override;
+    void     write16(uint32_t addr, uint16_t val) override;
+    uint8_t  onPortRead(uint8_t sfrOffset, uint8_t latchedOut, uint8_t ddr) override;
+    void     onPortWrite(uint8_t sfrOffset, uint8_t val, uint8_t prevVal) override;
+    uint16_t onAdcSample(int channel) override;
+    void     onSci1TxByte(uint8_t byte) override;
+    bool     isIrq4Asserted() const override;
+
+private:
+    std::vector<uint8_t> rom_;
+    std::vector<uint8_t> sram_;
+    bool romLoaded_ = false;
+
+    H83002      cpu_;
+    Vop3Dsp     vop3_[2];
+    MdspEffects mdsp_;
+    AN1xLcd     lcd_;
+
+    std::array<uint8_t, 8>   switchMatrix_{};
+    uint8_t                  switchCol_ = 0;
+    uint8_t                  adcMuxSel_ = 0;
+    std::array<uint16_t, 16> adcValues_{};
+    std::vector<uint8_t>     midiOutFifo_;
+
+    double cpuCycleAccum_ = 0.0;
+    double hostSr_        = 48000.0;
+    double resamplePhase_ = 0.0;
+    float  prevL_ = 0.0f, prevR_ = 0.0f;
+    float  currL_ = 0.0f, currR_ = 0.0f;
+    float  masterGain_ = 1.0f;
+    bool   fxEnabled_  = true;
+    float  peakL_ = 0.0f, peakR_ = 0.0f;
+    std::array<float, 10> voiceLevels_{};
+    int    fxSyncCounter_ = 0;
+
+    void syncEffectsFromSram();
+};
+
+} // namespace openan1x
