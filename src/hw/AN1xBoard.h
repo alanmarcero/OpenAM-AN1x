@@ -130,6 +130,10 @@ public:
     // Live per-voice VCA activity level (0..1) for Voices 0..4 (VOP3 #1) and 5..9 (VOP3 #2)
     float   getVoiceLevel(int voice0to9) const { return voiceLevels_[size_t(std::clamp(voice0to9, 0, 9))]; }
 
+    // Copy most recent mono-summed VOP3+MDSP output samples for live visor oscilloscope
+    static constexpr int kScopeSize = 256;
+    void    copyScopeSamples(float* out, int count) const;
+
     // Read active voice number & patch names directly from AN1x SRAM
     int         getCurrentVoiceNumber() const;
     std::string getCurrentVoiceName() const;
@@ -181,6 +185,8 @@ private:
     bool   fxEnabled_  = true;
     float  peakL_ = 0.0f, peakR_ = 0.0f;
     std::array<float, 10> voiceLevels_{};
+    std::array<float, kScopeSize> scopeRing_{};
+    int    scopeWriteIdx_ = 0;
     int    fxSyncCounter_ = 0;
 
     void syncEffectsFromSram();

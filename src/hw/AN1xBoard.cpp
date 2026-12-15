@@ -109,6 +109,8 @@ void AN1xBoard::reset(bool preserveNvram) {
     prevL_ = prevR_ = currL_ = currR_ = 0.0f;
     peakL_ = peakR_ = 0.0f;
     voiceLevels_.fill(0.0f);
+    scopeRing_.fill(0.0f);
+    scopeWriteIdx_ = 0;
     fxSyncCounter_ = 0;
     if (romLoaded_) {
         cpu_.reset();
@@ -314,6 +316,15 @@ std::string AN1xBoard::getCurrentVoiceName() const {
     return name;
 }
 
+void AN1xBoard::copyScopeSamples(float* out, int count) const {
+    if (!out || count <= 0) return;
+    int n = std::min(count, kScopeSize);
+    int start = (scopeWriteIdx_ - n) & (kScopeSize - 1);
+    for (int i = 0; i < n; ++i) {
+        out[i] = scopeRing_[size_t((start + i) & (kScopeSize - 1))];
+    }
+}
+
 void AN1xBoard::decayMeters() {
     peakL_ *= 0.85f;
     peakR_ *= 0.85f;
@@ -405,6 +416,9 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
 
     outL = std::clamp(fxL * masterGain_, -1.0f, 1.0f);
     outR = std::clamp(fxR * masterGain_, -1.0f, 1.0f);
+
+    scopeRing_[size_t(scopeWriteIdx_)] = 0.5f * (outL + outR);
+    scopeWriteIdx_ = (scopeWriteIdx_ + 1) & (kScopeSize - 1);
 
     float aL = std::fabs(outL);
     float aR = std::fabs(outR);

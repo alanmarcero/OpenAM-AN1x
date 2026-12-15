@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "ui/AN1xLcdView.h"
 #include "ui/AN1xLook.h"
+#include "ui/An1xKeyboard.h"
 
 #include <array>
 #include <memory>
@@ -14,8 +15,8 @@ class OpenAN1xEditor : public juce::AudioProcessorEditor,
                        public juce::FileDragAndDropTarget,
                        private juce::Timer {
 public:
-    static constexpr int kWidth  = 1180;
-    static constexpr int kHeight = 524;
+    static constexpr int kWidth  = 1240;
+    static constexpr int kHeight = 600;
 
     explicit OpenAN1xEditor(OpenAN1xProcessor& proc);
     ~OpenAN1xEditor() override;
@@ -38,26 +39,27 @@ private:
     an1xui::AN1xLookAndFeel lookAndFeel_;
     an1xui::AN1xLcdView lcdView_;
 
-    // Top bar utilities & Master Volume
+    // Top studio bar utilities & Master Volume
     std::unique_ptr<an1xui::An1xButton> loadRomBtn_;
     std::unique_ptr<an1xui::An1xButton> factoryBtn_;
     std::unique_ptr<an1xui::An1xButton> diagBtn_;
     std::unique_ptr<an1xui::An1xButton> chordBtn_;
     std::unique_ptr<an1xui::An1xButton> fxToggleBtn_;
+    std::unique_ptr<an1xui::An1xButton> panicBtn_;
     juce::Slider masterSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
 
-    // Left Performance Controllers
+    // Left Performance Wing
     an1xui::WheelControl pitchWheel_{ "PITCH", true };
     an1xui::WheelControl modWheel_{ "MOD", false };
     an1xui::RibbonControl ribbon_;
 
-    // 8 Front-Panel Control Knobs + 8 Knob Group Buttons (with real firmware LEDs)
+    // Center-Left Control Matrix: 8 3D Knurled Knobs + 8 Group Selector Keys
     std::array<juce::Slider, 8> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttachments_;
     std::array<std::unique_ptr<an1xui::An1xButton>, 8> groupBtns_;
 
-    // Scene & Utility Panel Keys
+    // Center-Right Scene & Performance Deck
     std::unique_ptr<an1xui::An1xButton> scene1Btn_;
     std::unique_ptr<an1xui::An1xButton> scene2Btn_;
     std::unique_ptr<an1xui::An1xButton> layerBtn_;
@@ -66,27 +68,24 @@ private:
     std::unique_ptr<an1xui::An1xButton> storeBtn_;
     std::unique_ptr<an1xui::An1xButton> browserBtn_;
 
-    // Right 12-key Numeric Keypad + Quick Voice Prev/Next + Panic
+    // Right Wing: 4x3 Numeric Keypad + Voice Step Keys
     std::array<std::unique_ptr<an1xui::An1xButton>, 12> keypadBtns_;
     std::unique_ptr<an1xui::An1xButton> prevVoiceBtn_;
     std::unique_ptr<an1xui::An1xButton> nextVoiceBtn_;
-    std::unique_ptr<an1xui::An1xButton> panicBtn_;
 
-    // Bottom 61-key playable MIDI keyboard
-    juce::MidiKeyboardComponent keyboard_;
+    // Bottom Photorealistic 3D 61-Key Keyboard
+    an1xui::An1xKeyboard keyboard_;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
     juce::TooltipWindow tooltipWindow_{ this, 550 };
 
-    // Cached layout rectangles for custom silkscreen & telemetry drawing
-    juce::Rectangle<float> voiceTelemetryRect_;
-    juce::Rectangle<float> stereoMeterRect_;
-    juce::Rectangle<float> perfBoxRect_;
-    juce::Rectangle<float> matrixBoxRect_;
-    juce::Rectangle<float> lcdBoxRect_;
-    juce::Rectangle<float> keypadBoxRect_;
-    juce::Rectangle<float> fxStatusRect_;
+    // Cached layout rectangles for silkscreen & hardware plates
     std::array<juce::Rectangle<float>, 8> knobLabelRects_;
+    std::array<juce::Rectangle<float>, 8> knobValueRects_;
+    juce::Rectangle<float> signalFlowRect_;
+    juce::Rectangle<float> fxStripRect_;
+    juce::Rectangle<float> voiceBadgeRect_;
+    juce::Rectangle<float> specPlateRect_;
 
     bool dragOver_ = false;
 
@@ -101,12 +100,14 @@ private:
     static const char* getKnobParamLabel(int groupIdx, int knobIdx);
     static const char* getVariationFxName(uint8_t variType);
 
-    void drawHeaderBar(juce::Graphics& g) const;
-    void drawModuleFrame(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title,
-                         const juce::String& rightTag = {}) const;
-    void drawVoiceTelemetry(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawTopStudioBar(juce::Graphics& g) const;
+    void drawSideCheeks(juce::Graphics& g) const;
+    void drawCobaltFaceplate(juce::Graphics& g) const;
+    void drawLeftBrandEmblem(juce::Graphics& g) const;
+    void drawSignalFlowDiagram(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const;
     void drawFxStatusStrip(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawVoiceNumberBadge(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void drawHardwareSpecPlate(juce::Graphics& g, juce::Rectangle<float> r) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAN1xEditor)
 };

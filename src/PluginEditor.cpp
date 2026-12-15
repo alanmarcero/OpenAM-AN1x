@@ -9,32 +9,34 @@ using SwitchId = openan1x::AN1xBoard::SwitchId;
 OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     : AudioProcessorEditor(&proc),
       processor_(proc),
-      keyboard_(proc.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard) {
+      keyboard_(proc.keyboardState) {
     setLookAndFeel(&lookAndFeel_);
     setResizable(false, false);
 
-    // Top Utility Buttons
-    loadRomBtn_ = std::make_unique<An1xButton>("LOAD ROM", An1xButton::Style::UtilityPill);
-    loadRomBtn_->setTooltip("Load Yamaha AN1x v1.04 1 MB OS ROM (.bin or .zip)");
+    // -------------------------------------------------------------------------
+    // Top Anodized Studio Bar Utilities & Master Volume
+    // -------------------------------------------------------------------------
+    loadRomBtn_ = std::make_unique<An1xButton>("LOAD ROM", An1xButton::Style::UtilitySwitch);
+    loadRomBtn_->setTooltip("Load Yamaha AN1x v1.04 1 MB OS ROM (.bin, .zip, or .syx)");
     loadRomBtn_->onClick = [this] { openRomChooser(); };
     addAndMakeVisible(*loadRomBtn_);
 
-    factoryBtn_ = std::make_unique<An1xButton>("FACTORY", An1xButton::Style::UtilityPill);
+    factoryBtn_ = std::make_unique<An1xButton>("FACTORY", An1xButton::Style::UtilitySwitch);
     factoryBtn_->setTooltip("Restore all 128 Factory Voices & Patterns into SRAM");
     factoryBtn_->onClick = [this] { processor_.triggerFactoryReset(); syncFromProcessor(); };
     addAndMakeVisible(*factoryBtn_);
 
-    diagBtn_ = std::make_unique<An1xButton>("TEST", An1xButton::Style::UtilityPill);
+    diagBtn_ = std::make_unique<An1xButton>("TEST", An1xButton::Style::UtilitySwitch);
     diagBtn_->setTooltip("Power-on Yamaha AN1x Factory Diagnostic Test Mode (0 + - + +)");
     diagBtn_->onClick = [this] { processor_.triggerDiagnosticMode(); syncFromProcessor(); };
     addAndMakeVisible(*diagBtn_);
 
-    chordBtn_ = std::make_unique<An1xButton>("CHORD", An1xButton::Style::UtilityPill);
-    chordBtn_->setTooltip("Hold to audition a 4-note Am7 chord through real Dual-VOP3 hardware");
+    chordBtn_ = std::make_unique<An1xButton>("CHORD", An1xButton::Style::UtilitySwitch);
+    chordBtn_->setTooltip("Hold to audition a rich Am7 chord through real Dual-VOP3 hardware");
     chordBtn_->onStateChange = [this](bool down) { processor_.triggerAuditionChord(down); };
     addAndMakeVisible(*chordBtn_);
 
-    fxToggleBtn_ = std::make_unique<An1xButton>("FX ON", An1xButton::Style::UtilityPill);
+    fxToggleBtn_ = std::make_unique<An1xButton>("FX ON", An1xButton::Style::UtilitySwitch);
     fxToggleBtn_->setTooltip("Toggle Yamaha YSS233 MDSP Stereo Effects (Variation, Delay, Reverb, EQ)");
     fxToggleBtn_->setActive(true);
     fxToggleBtn_->onClick = [this] {
@@ -46,14 +48,23 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     };
     addAndMakeVisible(*fxToggleBtn_);
 
+    panicBtn_ = std::make_unique<An1xButton>("PANIC", An1xButton::Style::UtilitySwitch);
+    panicBtn_->setTooltip("All Notes Off / Silence all 10 VOP3 voices");
+    panicBtn_->onClick = [this] { processor_.sendAllNotesOff(); syncFromProcessor(); };
+    addAndMakeVisible(*panicBtn_);
+
     masterSlider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    masterSlider_.setDoubleClickReturnValue(true, 0.85);
     masterSlider_.setTooltip("Master Output Volume");
+    masterSlider_.onValueChange = [this] { repaint(); };
     addAndMakeVisible(masterSlider_);
     masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.apvts, "master_volume", masterSlider_);
 
-    // Left Performance Controllers
+    // -------------------------------------------------------------------------
+    // Left Wing: Sculpted Pitch/Mod Wheels & X/Z Capacitive Ribbon
+    // -------------------------------------------------------------------------
     pitchWheel_.onChange = [this](float v) { processor_.setPitchBendWheel(v); };
     modWheel_.onChange   = [this](float v) { processor_.setModWheel(v); };
     ribbon_.onTouch      = [this](float x, float z, bool t) { processor_.setRibbonController(x, z, t); };
@@ -61,7 +72,9 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     addAndMakeVisible(modWheel_);
     addAndMakeVisible(ribbon_);
 
-    // 8 Front-Panel Control Matrix Knobs (wired to real 10-bit ADC + DAW APVTS automation)
+    // -------------------------------------------------------------------------
+    // Center-Left: 8 3D Knurled Control Matrix Knobs + 8 Group Selector Keys
+    // -------------------------------------------------------------------------
     for (int i = 0; i < 8; ++i) {
         auto& k = knobs_[size_t(i)];
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -70,13 +83,13 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
         k.setTooltip("AN1x Hardware Control Knob " + juce::String(i + 1) + " (10-bit ADC)");
         k.onValueChange = [this, i] {
             processor_.setHardwareKnob(i, float(knobs_[size_t(i)].getValue()));
+            repaint();
         };
         addAndMakeVisible(k);
         knobAttachments_[size_t(i)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor_.apvts, "knob_" + juce::String(i + 1), k);
     }
 
-    // 8 Knob Group Selector Buttons (with real firmware LEDs)
     static constexpr const char* kGroupLabels[8] = {
         "PITCH/LFO", "SYNC/FM", "VCO 1", "VCO 2",
         "MIX/VCF",   "VCF",     "VCA",   "ASSIGN"
@@ -91,12 +104,13 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
         addAndMakeVisible(*groupBtns_[size_t(i)]);
     }
 
-    // Center Backlit LCD (click to browse all 128 Factory/User Voices)
-    lcdView_.setTooltip("Click to browse all 128 AN1x Voices");
+    // -------------------------------------------------------------------------
+    // Center-Right: Unified Smoked-Acrylic LCD Visor + Scene & Mode Deck
+    // -------------------------------------------------------------------------
+    lcdView_.setTooltip("Click to browse all 128 AN1x Factory & User Voices");
     lcdView_.onClick = [this] { openPatchBrowser(); };
     addAndMakeVisible(lcdView_);
 
-    // Scene 1/2 & Mode Buttons
     scene1Btn_ = std::make_unique<An1xButton>("SCENE 1", An1xButton::Style::SceneKey, true);
     scene1Btn_->setLedColour(juce::Colour(Palette::kLedRed));
     bindHardwareSwitch(scene1Btn_, SwitchId::Scene1);
@@ -129,7 +143,9 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     browserBtn_->onClick = [this] { openPatchBrowser(); };
     addAndMakeVisible(*browserBtn_);
 
-    // Right 4x3 Numeric Keypad (exact AN1x switch matrix!)
+    // -------------------------------------------------------------------------
+    // Right Wing: 4x3 Numeric Keypad + Quick Voice Step Keys
+    // -------------------------------------------------------------------------
     struct KeyDef { const char* lbl; const char* sub; SwitchId sw; };
     static constexpr KeyDef kKeypad[12] = {
         { "7", "",    SwitchId::Ten7 },  { "8", "",    SwitchId::Ten8 },  { "9", "",    SwitchId::Ten9 },
@@ -163,20 +179,9 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     };
     addAndMakeVisible(*nextVoiceBtn_);
 
-    panicBtn_ = std::make_unique<An1xButton>("ALL NOTES OFF (PANIC)", An1xButton::Style::DarkKey);
-    panicBtn_->onClick = [this] { processor_.sendAllNotesOff(); syncFromProcessor(); };
-    addAndMakeVisible(*panicBtn_);
-
-    // Bottom 61-key synthesizer keyboard (C2..C7 = MIDI 36..96)
-    keyboard_.setAvailableRange(36, 96);
-    keyboard_.setOctaveForMiddleC(4);
-    keyboard_.setScrollButtonsVisible(false);
-    keyboard_.setKeyWidth(float(kWidth - 40) / 36.0f);
-    keyboard_.setColour(juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour(0xFFF3F5FA));
-    keyboard_.setColour(juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour(0xFF151922));
-    keyboard_.setColour(juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour(0xFF3A4352));
-    keyboard_.setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, juce::Colour(0x444FC8FF));
-    keyboard_.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, juce::Colour(0xBB2565C9));
+    // -------------------------------------------------------------------------
+    // Bottom 3D 61-Key Synthesizer Keyboard
+    // -------------------------------------------------------------------------
     addAndMakeVisible(keyboard_);
 
     setSize(kWidth, kHeight);
@@ -197,78 +202,89 @@ void OpenAN1xEditor::bindHardwareSwitch(std::unique_ptr<An1xButton>& btn, Switch
 }
 
 void OpenAN1xEditor::resized() {
-    // Top Header Controls (y = 0..46)
-    voiceTelemetryRect_ = { 378.0f, 6.0f, 174.0f, 34.0f };
-    stereoMeterRect_    = { 564.0f, 6.0f, 114.0f, 34.0f };
+    // -------------------------------------------------------------------------
+    // Top Anodized Studio Bar (y = 0..38)
+    // -------------------------------------------------------------------------
+    int ux = 716;
+    const int uy = 6, uh = 26, ug = 6;
+    loadRomBtn_->setBounds(ux, uy, 72, uh);   ux += 72 + ug;
+    factoryBtn_->setBounds(ux, uy, 64, uh);   ux += 64 + ug;
+    diagBtn_->setBounds(ux, uy, 48, uh);      ux += 48 + ug;
+    chordBtn_->setBounds(ux, uy, 56, uh);     ux += 56 + ug;
+    fxToggleBtn_->setBounds(ux, uy, 54, uh);  ux += 54 + ug;
+    panicBtn_->setBounds(ux, uy, 52, uh);
 
-    int ux = 692;
-    const int uy = 10, uh = 26, ug = 6;
-    loadRomBtn_->setBounds(ux, uy, 76, uh);   ux += 76 + ug;
-    factoryBtn_->setBounds(ux, uy, 68, uh);   ux += 68 + ug;
-    diagBtn_->setBounds(ux, uy, 54, uh);      ux += 54 + ug;
-    chordBtn_->setBounds(ux, uy, 62, uh);     ux += 62 + ug;
-    fxToggleBtn_->setBounds(ux, uy, 58, uh);
-    masterSlider_.setBounds(1054, 4, 38, 38);
+    masterSlider_.setBounds(1110, 3, 32, 32);
 
-    // Main Cobalt-Blue Control Deck (y = 58..384)
-    perfBoxRect_   = { 20.0f,  58.0f, 166.0f, 324.0f };
-    matrixBoxRect_ = { 200.0f, 58.0f, 380.0f, 324.0f };
-    lcdBoxRect_    = { 594.0f, 58.0f, 342.0f, 324.0f };
-    keypadBoxRect_ = { 950.0f, 58.0f, 210.0f, 324.0f };
+    // -------------------------------------------------------------------------
+    // Zone 1: Left Wing — Brand Emblem + Wheels + Ribbon (x = 34..214)
+    // -------------------------------------------------------------------------
+    pitchWheel_.setBounds(38, 124, 80, 180);
+    modWheel_.setBounds(130, 124, 80, 180);
+    ribbon_.setBounds(38, 316, 172, 118);
 
-    // 1. Performance Controllers (Wheels + Ribbon)
-    pitchWheel_.setBounds(34, 90, 62, 158);
-    modWheel_.setBounds(110, 90, 62, 158);
-    ribbon_.setBounds(30, 262, 146, 108);
+    // -------------------------------------------------------------------------
+    // Zone 2: Center-Left — Control Matrix (x = 236..628, w = 392)
+    // -------------------------------------------------------------------------
+    signalFlowRect_ = { 236.0f, 66.0f, 392.0f, 20.0f };
 
-    // 2. Control Matrix: 8 Knobs + 8 Group Keys
-    const int kStartX = 212;
-    const int kColW   = 90;
+    const int kStartX = 236;
+    const int kColW   = 98;
     for (int row = 0; row < 2; ++row) {
-        int ky = (row == 0) ? 88 : 186;
+        const int ky = (row == 0) ? 94 : 208;
         for (int col = 0; col < 4; ++col) {
-            int idx = row * 4 + col;
-            int cx = kStartX + col * kColW;
-            knobs_[size_t(idx)].setBounds(cx + 15, ky, 60, 60);
-            knobLabelRects_[size_t(idx)] = { float(cx + 2), float(ky + 62), float(kColW - 4), 16.0f };
+            const int idx = row * 4 + col;
+            const int cx  = kStartX + col * kColW;
+            knobs_[size_t(idx)].setBounds(cx + 15, ky, 68, 68);
+            knobLabelRects_[size_t(idx)] = { float(cx + 2), float(ky + 69), float(kColW - 4), 14.0f };
+            knobValueRects_[size_t(idx)] = { float(cx + 26), float(ky + 84), 46.0f, 15.0f };
         }
     }
-    const int gStartX = 212;
-    const int gW = 84, gH = 34, gGapX = 7, gGapY = 7;
+
+    const int gW = 92, gH = 44, gGapX = 8, gGapY = 8;
     for (int i = 0; i < 8; ++i) {
-        int r = i / 4;
-        int c = i % 4;
-        groupBtns_[size_t(i)]->setBounds(gStartX + c * (gW + gGapX), 292 + r * (gH + gGapY), gW, gH);
+        const int r = i / 4;
+        const int c = i % 4;
+        groupBtns_[size_t(i)]->setBounds(kStartX + c * (gW + gGapX), 338 + r * (gH + gGapY), gW, gH);
     }
 
-    // 3. Center LCD + Scenes + FX Status Strip
-    lcdView_.setBounds(606, 88, 318, 118);
+    // -------------------------------------------------------------------------
+    // Zone 3: Center-Right — Smoked-Acrylic Visor + Scenes + MDSP (x = 652..992, w = 340)
+    // -------------------------------------------------------------------------
+    lcdView_.setBounds(652, 48, 340, 206);
 
-    scene1Btn_->setBounds(606, 218, 102, 38);
-    scene2Btn_->setBounds(714, 218, 102, 38);
-    layerBtn_->setBounds(822, 218, 102, 38);
+    scene1Btn_->setBounds(652, 266, 108, 42);
+    scene2Btn_->setBounds(768, 266, 108, 42);
+    layerBtn_->setBounds(884, 266, 108, 42);
 
-    const int u2y = 264, u2h = 34;
-    portaBtn_->setBounds(606, u2y, 75, u2h);
-    arpSeqBtn_->setBounds(687, u2y, 75, u2h);
-    storeBtn_->setBounds(768, u2y, 75, u2h);
-    browserBtn_->setBounds(849, u2y, 75, u2h);
+    portaBtn_->setBounds(652, 316, 79, 38);
+    arpSeqBtn_->setBounds(738, 316, 79, 38);
+    storeBtn_->setBounds(824, 316, 79, 38);
+    browserBtn_->setBounds(910, 316, 82, 38);
 
-    fxStatusRect_ = { 606.0f, 308.0f, 318.0f, 62.0f };
+    fxStripRect_ = { 652.0f, 366.0f, 340.0f, 68.0f };
 
-    // 4. Right 4x3 Numeric Keypad + Voice Prev/Next + Panic
-    const int kpX = 964, kpY = 90, kpW = 56, kpH = 42, kpGx = 7, kpGy = 7;
+    // -------------------------------------------------------------------------
+    // Zone 4: Right Wing — Voice / Data Entry Keypad + Spec Plate (x = 1016..1204, w = 188)
+    // -------------------------------------------------------------------------
+    voiceBadgeRect_ = { 1126.0f, 48.0f, 78.0f, 38.0f };
+
+    const int kpX = 1016, kpY = 96, kpW = 58, kpH = 44, kpGx = 7, kpGy = 8;
     for (int i = 0; i < 12; ++i) {
-        int r = i / 3;
-        int c = i % 3;
+        const int r = i / 3;
+        const int c = i % 3;
         keypadBtns_[size_t(i)]->setBounds(kpX + c * (kpW + kpGx), kpY + r * (kpH + kpGy), kpW, kpH);
     }
-    prevVoiceBtn_->setBounds(964, 294, 88, 34);
-    nextVoiceBtn_->setBounds(1058, 294, 88, 34);
-    panicBtn_->setBounds(964, 336, 182, 32);
 
-    // 5. Bottom 61-key Playable Keyboard
-    keyboard_.setBounds(20, 402, kWidth - 40, 114);
+    prevVoiceBtn_->setBounds(1016, 316, 90, 38);
+    nextVoiceBtn_->setBounds(1114, 316, 90, 38);
+
+    specPlateRect_ = { 1016.0f, 366.0f, 188.0f, 68.0f };
+
+    // -------------------------------------------------------------------------
+    // Bottom 3D 61-Key Synthesizer Keyboard (x = 24..1216, y = 459..592)
+    // -------------------------------------------------------------------------
+    keyboard_.setBounds(24, 459, kWidth - 48, 133);
 }
 
 int OpenAN1xEditor::getActiveKnobGroupIndex() const {
@@ -288,14 +304,14 @@ const char* OpenAN1xEditor::getKnobGroupTitle(int g) {
 
 const char* OpenAN1xEditor::getKnobParamLabel(int g, int k) {
     static constexpr const char* kLabels[8][8] = {
-        { "LFO1 SPD", "LFO1 DLY", "LFO2 SPD", "PEG DPTH", "PMOD DP", "FMOD DP", "AMOD DP", "PORTA"    }, // PtLfo
-        { "SYNC PTC", "SYNC DP",  "FM DEPTH", "FM SRC",   "V1 PMOD", "V1 EDGE", "V2 PMOD", "V2 EDGE"  }, // SyncFm
-        { "V1 PITCH", "V1 FINE",  "V1 EDGE",  "V1 PW",    "V1 PWM",  "V1 PMOD", "V1 SYNC", "V1 FM"    }, // Vco1
-        { "V2 PITCH", "V2 FINE",  "V2 EDGE",  "V2 PW",    "V2 PWM",  "V2 PMOD", "RING",    "NOISE"    }, // Vco2
-        { "VCO1 LVL", "VCO2 LVL", "RING LVL", "NOISE",    "HPF CUT", "CUTOFF",  "RESO",    "FEG DPTH" }, // MixVcf
-        { "ATTACK",   "DECAY",    "SUSTAIN",  "RELEASE",  "FEG DPTH","CUTOFF",  "RESO",    "HPF"      }, // Vcf
-        { "ATTACK",   "DECAY",    "SUSTAIN",  "RELEASE",  "VOLUME",  "FEEDBACK","VARI FX", "REVERB"   }, // Vca
-        { "KNOB 1",   "KNOB 2",   "KNOB 3",   "KNOB 4",   "KNOB 5",  "KNOB 6",  "KNOB 7",  "KNOB 8"   }, // Assign
+        { "LFO1 SPD", "LFO1 DLY", "LFO2 SPD", "PEG DPTH", "PMOD DP", "FMOD DP", "AMOD DP", "PORTA"    },
+        { "SYNC PTC", "SYNC DP",  "FM DEPTH", "FM SRC",   "V1 PMOD", "V1 EDGE", "V2 PMOD", "V2 EDGE"  },
+        { "V1 PITCH", "V1 FINE",  "V1 EDGE",  "V1 PW",    "V1 PWM",  "V1 PMOD", "V1 SYNC", "V1 FM"    },
+        { "V2 PITCH", "V2 FINE",  "V2 EDGE",  "V2 PW",    "V2 PWM",  "V2 PMOD", "RING",    "NOISE"    },
+        { "VCO1 LVL", "VCO2 LVL", "RING LVL", "NOISE",    "HPF CUT", "CUTOFF",  "RESO",    "FEG DPTH" },
+        { "ATTACK",   "DECAY",    "SUSTAIN",  "RELEASE",  "FEG DPTH","CUTOFF",  "RESO",    "HPF"      },
+        { "ATTACK",   "DECAY",    "SUSTAIN",  "RELEASE",  "VOLUME",  "FEEDBACK","VARI FX", "REVERB"   },
+        { "KNOB 1",   "KNOB 2",   "KNOB 3",   "KNOB 4",   "KNOB 5",  "KNOB 6",  "KNOB 7",  "KNOB 8"   },
     };
     return kLabels[std::clamp(g, 0, 7)][std::clamp(k, 0, 7)];
 }
@@ -313,16 +329,20 @@ void OpenAN1xEditor::syncFromProcessor() {
     snap_ = processor_.getUiSnapshot();
 
     AN1xLcdView::State ls;
-    ls.text      = snap_.lcdText;
-    ls.cgram     = snap_.cgram;
-    ls.displayOn = snap_.displayOn;
-    ls.romLoaded = snap_.romLoaded;
-    ls.scene1    = snap_.ledScene1;
-    ls.scene2    = snap_.ledScene2;
-    ls.dualVop3  = snap_.dualVop3;
-    ls.fxActive  = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
-    ls.voiceNum  = snap_.currentVoice;
-    ls.toast     = snap_.statusToast;
+    ls.text        = snap_.lcdText;
+    ls.cgram       = snap_.cgram;
+    ls.displayOn   = snap_.displayOn;
+    ls.romLoaded   = snap_.romLoaded;
+    ls.scene1      = snap_.ledScene1;
+    ls.scene2      = snap_.ledScene2;
+    ls.dualVop3    = snap_.dualVop3;
+    ls.fxActive    = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+    ls.voiceNum    = snap_.currentVoice;
+    ls.toast       = snap_.statusToast;
+    ls.peakL       = snap_.peakL;
+    ls.peakR       = snap_.peakR;
+    ls.voiceLevels = snap_.voiceLevels;
+    ls.scope       = snap_.scope;
     lcdView_.setState(ls);
 
     scene1Btn_->setLedLit(snap_.ledScene1);
@@ -331,9 +351,8 @@ void OpenAN1xEditor::syncFromProcessor() {
         groupBtns_[size_t(i)]->setLedLit(snap_.ledKnobGroup[size_t(i)]);
     }
 
-    bool fxOn = ls.fxActive;
-    fxToggleBtn_->setLabel(fxOn ? "FX ON" : "FX OFF");
-    fxToggleBtn_->setActive(fxOn);
+    fxToggleBtn_->setLabel(ls.fxActive ? "FX ON" : "FX OFF");
+    fxToggleBtn_->setActive(ls.fxActive);
 
     repaint();
 }
@@ -363,7 +382,7 @@ void OpenAN1xEditor::openPatchBrowser() {
     int current = processor_.getCurrentProgram();
 
     juce::PopupMenu root;
-    root.addSectionHeader("Yamaha AN1x  128 Voices (Live SRAM)");
+    root.addSectionHeader("Yamaha AN1x - 128 Voices (Live SRAM)");
     for (int bank = 0; bank < 8; ++bank) {
         juce::PopupMenu sub;
         int start = bank * 16;
@@ -402,232 +421,463 @@ void OpenAN1xEditor::filesDropped(const juce::StringArray& files, int, int) {
 }
 
 // -----------------------------------------------------------------------------
-// Hardware Front-Panel Painting
+// Industrial Hardware Surface Painting
 // -----------------------------------------------------------------------------
 
-void OpenAN1xEditor::drawHeaderBar(juce::Graphics& g) const {
-    // Dark anodized brushed header strip
-    juce::ColourGradient hdr(juce::Colour(0xFF0E1728), 0.0f, 0.0f,
-                             juce::Colour(0xFF090F1B), 0.0f, 46.0f, false);
+void OpenAN1xEditor::drawTopStudioBar(juce::Graphics& g) const {
+    juce::ColourGradient hdr(juce::Colour(Palette::kHeaderTop), 0.0f, 0.0f,
+                             juce::Colour(Palette::kHeaderBot), 0.0f, 38.0f, false);
     g.setGradientFill(hdr);
-    g.fillRect(0, 0, kWidth, 46);
+    g.fillRect(0, 0, kWidth, 38);
 
-    // Metallic divider highlight line between header and cobalt-blue chassis
-    g.setColour(juce::Colour(0xFF3E6BB0).withAlpha(0.70f));
-    g.fillRect(0, 46, kWidth, 2);
+    // Subtle top anodized rim highlight
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.drawHorizontalLine(0, 0.0f, float(kWidth));
 
-    // Iconic YAMAHA AN1x silver-metallic badge on left
-    g.setColour(juce::Colour(Palette::kSilkSub));
-    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    g.drawText("YAMAHA", 18, 16, 62, 16, juce::Justification::centredLeft);
+    // Left: Crisp YAMAHA silver wordmark + OpenAN1x studio badge + live engine specs
+    g.setColour(juce::Colour(Palette::kChromeLight));
+    g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+    g.drawText("YAMAHA", 24, 10, 74, 18, juce::Justification::centredLeft);
 
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::FontOptions(24.0f, juce::Font::bold | juce::Font::italic));
-    g.drawText("AN1x", 82, 8, 84, 28, juce::Justification::centredLeft);
-
-    // Subtle cobalt accent pill badge
-    auto tagRect = juce::Rectangle<float>(172.0f, 11.0f, 192.0f, 23.0f);
-    g.setColour(juce::Colour(0xFF173669));
-    g.fillRoundedRectangle(tagRect, 4.0f);
+    auto pill = juce::Rectangle<float>(104.0f, 9.0f, 82.0f, 20.0f);
+    g.setColour(juce::Colour(0xFF142E5C));
+    g.fillRoundedRectangle(pill, 3.5f);
     g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.55f));
-    g.drawRoundedRectangle(tagRect, 4.0f, 0.9f);
-    g.setColour(juce::Colour(Palette::kSilkWhite));
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.drawFittedText("CONTROL SYNTHESIZER  |  OPENAN1x", tagRect.reduced(6.0f, 0.0f).toNearestInt(),
-                     juce::Justification::centred, 1);
-
-    // Master Volume label on far right
-    float volPct = processor_.apvts.getRawParameterValue("master_volume")->load() * 100.0f;
-    g.setColour(juce::Colour(Palette::kSilkSub));
-    g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
-    g.drawText("MASTER", 1098, 8, 64, 14, juce::Justification::centredLeft);
+    g.drawRoundedRectangle(pill, 3.5f, 0.9f);
     g.setColour(juce::Colour(Palette::kAccentCyan));
-    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    g.drawText(juce::String(int(std::lround(volPct))) + "%", 1098, 22, 64, 16, juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(9.8f, juce::Font::bold));
+    g.drawText("OPENAN1x", pill.toNearestInt(), juce::Justification::centred);
+
+    // Hardware architecture status readout
+    auto dotRect = juce::Rectangle<float>(202.0f, 16.0f, 6.0f, 6.0f);
+    drawLedJewel(g, dotRect,
+                 snap_.romLoaded ? juce::Colour(Palette::kLedGreen) : juce::Colour(Palette::kAccentAmber),
+                 true, 0.92f);
+
+    g.setColour(snap_.romLoaded ? juce::Colour(Palette::kSilkMuted) : juce::Colour(Palette::kAccentAmber));
+    g.setFont(juce::FontOptions(9.6f, juce::Font::bold));
+    juce::String hwSpec = snap_.romLoaded
+        ? "AN1x OS v1.04   |   H8/3002 16MHz   |   2x YSS236 VOP3   |   YSS233 MDSP"
+        : "NO OS ROM LOADED   |   CLICK LOAD ROM OR DRAG & DROP AN1x 1.04 .BIN / .ZIP";
+    g.drawFittedText(hwSpec, 216, 10, 488, 18, juce::Justification::centredLeft, 1);
+
+    // Subtle etched vertical separator before Master section
+    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.drawVerticalLine(1098, 7.0f, 31.0f);
+
+    // Master Volume label & numeric percentage
+    const float volPct = processor_.apvts.getRawParameterValue("master_volume")->load() * 100.0f;
+    g.setColour(juce::Colour(Palette::kSilkMuted));
+    g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+    g.drawText("MASTER", 1148, 6, 68, 12, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colour(Palette::kAccentCyan));
+    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+    g.drawText(juce::String(int(std::lround(volPct))) + "%", 1148, 18, 68, 16, juce::Justification::centredLeft);
 }
 
-void OpenAN1xEditor::drawVoiceTelemetry(juce::Graphics& g, juce::Rectangle<float> r) const {
-    g.setColour(juce::Colour(0xFF070B13));
-    g.fillRoundedRectangle(r, 4.0f);
-    g.setColour(juce::Colour(0xFF283E63));
-    g.drawRoundedRectangle(r, 4.0f, 0.9f);
+void OpenAN1xEditor::drawSideCheeks(juce::Graphics& g) const {
+    // Left Sculpted Dark-Graphite Cheek Block (x = 0..24, y = 38..600)
+    {
+        auto r = juce::Rectangle<float>(0.0f, 38.0f, 24.0f, float(kHeight - 38));
+        juce::ColourGradient cg(juce::Colour(Palette::kCheekBot), r.getX(), 0.0f,
+                                juce::Colour(Palette::kCheekMid), r.getRight(), 0.0f, false);
+        cg.addColour(0.32, juce::Colour(Palette::kCheekTop));
+        cg.addColour(0.75, juce::Colour(0xFF1A202B));
+        cg.addColour(0.95, juce::Colour(0xFF0A0D13));
+        g.setGradientFill(cg);
+        g.fillRect(r);
 
-    for (int chip = 0; chip < 2; ++chip) {
-        float ry = r.getY() + 4.0f + float(chip) * 14.0f;
-        g.setColour(juce::Colour(Palette::kSilkSub));
-        g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
-        g.drawText(chip == 0 ? "VOP3-1" : "VOP3-2", int(r.getX() + 6.0f), int(ry), 46, 12,
-                   juce::Justification::centredLeft);
+        // Specular ridge + recessed metallic seam against cobalt faceplate
+        g.setColour(juce::Colours::white.withAlpha(0.10f));
+        g.drawVerticalLine(7, 38.0f, float(kHeight));
+        g.setColour(juce::Colours::black.withAlpha(0.80f));
+        g.drawVerticalLine(23, 38.0f, float(kHeight));
+        g.setColour(juce::Colours::white.withAlpha(0.14f));
+        g.drawVerticalLine(24, 38.0f, 452.0f);
 
-        for (int v = 0; v < 5; ++v) {
-            float lvl = snap_.voiceLevels[size_t(chip * 5 + v)];
-            bool lit = lvl > 0.04f;
-            float lx = r.getX() + 56.0f + float(v) * 22.0f;
-            auto led = juce::Rectangle<float>(lx, ry + 2.0f, 16.0f, 8.0f);
-            juce::Colour c = (chip == 0) ? juce::Colour(Palette::kAccentCyan) : juce::Colour(Palette::kAccentAmber);
-            if (lit) {
-                float a = std::clamp(0.45f + lvl * 0.55f, 0.45f, 1.0f);
-                g.setColour(c.withAlpha(a * 0.35f));
-                g.fillRoundedRectangle(led.expanded(2.0f, 1.5f), 3.0f);
-                g.setColour(c.withAlpha(a));
-                g.fillRoundedRectangle(led, 2.0f);
-            } else {
-                g.setColour(juce::Colour(0xFF1A2538));
-                g.fillRoundedRectangle(led, 2.0f);
-            }
-            g.setColour(juce::Colours::black.withAlpha(0.45f));
-            g.drawRoundedRectangle(led, 2.0f, 0.7f);
+        drawChassisScrew(g, 12.0f, 64.0f, 4.3f);
+        drawChassisScrew(g, 12.0f, 430.0f, 4.3f);
+    }
+
+    // Right Sculpted Dark-Graphite Cheek Block (x = 1216..1240, y = 38..600)
+    {
+        auto r = juce::Rectangle<float>(float(kWidth - 24), 38.0f, 24.0f, float(kHeight - 38));
+        juce::ColourGradient cg(juce::Colour(0xFF0A0D13), r.getX(), 0.0f,
+                                juce::Colour(Palette::kCheekBot), r.getRight(), 0.0f, false);
+        cg.addColour(0.05, juce::Colour(0xFF1A202B));
+        cg.addColour(0.68, juce::Colour(Palette::kCheekTop));
+        g.setGradientFill(cg);
+        g.fillRect(r);
+
+        g.setColour(juce::Colours::white.withAlpha(0.10f));
+        g.drawVerticalLine(kWidth - 8, 38.0f, float(kHeight));
+        g.setColour(juce::Colours::black.withAlpha(0.80f));
+        g.drawVerticalLine(kWidth - 24, 38.0f, float(kHeight));
+        g.setColour(juce::Colours::white.withAlpha(0.12f));
+        g.drawVerticalLine(kWidth - 25, 38.0f, 452.0f);
+
+        drawChassisScrew(g, float(kWidth - 12), 64.0f, 4.3f);
+        drawChassisScrew(g, float(kWidth - 12), 430.0f, 4.3f);
+    }
+}
+
+void OpenAN1xEditor::drawCobaltFaceplate(juce::Graphics& g) const {
+    auto face = juce::Rectangle<float>(24.0f, 38.0f, float(kWidth - 48), 414.0f);
+
+    // 1. Signature 1997 Yamaha AN1x Metallic Electric-Cobalt Radial Studio Spotlight
+    juce::ColourGradient spot(juce::Colour(Palette::kCobaltHi), 590.0f, 118.0f,
+                              juce::Colour(Palette::kCobaltDeep), 40.0f, 440.0f, true);
+    spot.addColour(0.45, juce::Colour(Palette::kCobaltMid));
+    g.setGradientFill(spot);
+    g.fillRect(face);
+
+    // Subtle vertical anodized darkening toward the bottom keybed edge
+    juce::ColourGradient vShade(juce::Colours::white.withAlpha(0.045f), 0.0f, face.getY(),
+                                juce::Colours::black.withAlpha(0.22f), 0.0f, face.getBottom(), false);
+    g.setGradientFill(vShade);
+    g.fillRect(face);
+
+    // 2. Fine horizontal brushed-aluminum micro-grain lines across the cobalt metal
+    for (int y = int(face.getY()) + 4; y < int(face.getBottom()) - 4; y += 2) {
+        g.setColour(((y & 2) == 0) ? juce::Colours::white.withAlpha(0.022f)
+                                   : juce::Colours::black.withAlpha(0.022f));
+        g.drawHorizontalLine(y, face.getX(), face.getRight());
+    }
+
+    // 3. Machined brushed-silver top & bottom chamfered trim rails
+    juce::ColourGradient topRail(juce::Colour(0xFF8CA9D4), 0.0f, 38.0f,
+                                 juce::Colour(0xFF1A3A6E), 0.0f, 42.0f, false);
+    g.setGradientFill(topRail);
+    g.fillRect(24, 38, kWidth - 48, 3);
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.drawHorizontalLine(41, 24.0f, float(kWidth - 24));
+
+    juce::ColourGradient botRail(juce::Colour(0xFF5D81BA), 0.0f, 448.0f,
+                                 juce::Colour(0xFF0A1426), 0.0f, 452.0f, false);
+    g.setGradientFill(botRail);
+    g.fillRect(24, 448, kWidth - 48, 4);
+
+    // 4. Clean etched Yamaha silkscreen vertical zone dividers (no boxy dark cards!)
+    const int dividers[3] = { 225, 640, 1004 };
+    for (int dx : dividers) {
+        g.setColour(juce::Colours::black.withAlpha(0.32f));
+        g.drawVerticalLine(dx, 50.0f, 436.0f);
+        g.setColour(juce::Colour(Palette::kSilkRule).withAlpha(0.38f));
+        g.drawVerticalLine(dx + 1, 50.0f, 436.0f);
+    }
+
+    // 5. Recessed dark keybed housing + authentic crimson velvet felt dust strip + lower front lip
+    g.setColour(juce::Colour(0xFF080B11));
+    g.fillRect(24, 452, kWidth - 48, kHeight - 452);
+
+    juce::ColourGradient felt(juce::Colour(0xFF941525), 0.0f, 453.0f,
+                              juce::Colour(0xFF3E070E), 0.0f, 460.0f, false);
+    g.setGradientFill(felt);
+    g.fillRect(24, 453, kWidth - 48, 7);
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.drawHorizontalLine(453, 24.0f, float(kWidth - 24));
+
+    // Machined front chassis lip below keybed (y = 592..600)
+    juce::ColourGradient frontLip(juce::Colour(0xFF1A2230), 0.0f, 592.0f,
+                                  juce::Colour(0xFF090C12), 0.0f, 600.0f, false);
+    g.setGradientFill(frontLip);
+    g.fillRect(24, 592, kWidth - 48, 8);
+    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.drawHorizontalLine(593, 24.0f, float(kWidth - 24));
+}
+
+void OpenAN1xEditor::drawLeftBrandEmblem(juce::Graphics& g) const {
+    // Iconic bold slanted chrome-metallic "AN1x" front-panel badge
+    auto logoRect = juce::Rectangle<float>(38.0f, 44.0f, 172.0f, 44.0f);
+    juce::Font logoFont(juce::FontOptions(38.0f, juce::Font::bold | juce::Font::italic));
+    g.setFont(logoFont);
+
+    // Etched drop-shadow onto cobalt aluminum
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.drawText("AN1x", logoRect.translated(1.5f, 2.2f).toNearestInt(), juce::Justification::centredLeft);
+
+    // Brushed chrome vertical metallic gradient on letters
+    juce::ColourGradient chrome(juce::Colours::white, logoRect.getX(), logoRect.getY() + 4.0f,
+                                juce::Colour(0xFF9EB5D8), logoRect.getX(), logoRect.getBottom() - 2.0f, false);
+    chrome.addColour(0.48, juce::Colour(Palette::kChromeLight));
+    chrome.addColour(0.54, juce::Colour(0xFF7D97BE));
+    chrome.addColour(0.78, juce::Colour(0xFFD5E4F7));
+    g.setGradientFill(chrome);
+    g.drawText("AN1x", logoRect.toNearestInt(), juce::Justification::centredLeft);
+
+    // Sleek glowing metallic accent underline
+    juce::ColourGradient lineGrad(juce::Colour(Palette::kAccentCyan), 38.0f, 90.0f,
+                                  juce::Colours::transparentWhite, 210.0f, 90.0f, false);
+    lineGrad.addColour(0.45, juce::Colours::white.withAlpha(0.80f));
+    g.setGradientFill(lineGrad);
+    g.fillRect(38.0f, 90.0f, 172.0f, 1.6f);
+
+    // Crisp silkscreen model designation
+    g.setColour(juce::Colour(Palette::kSilkBright));
+    g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
+    g.drawText("CONTROL SYNTHESIZER", 38, 95, 172, 12, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.88f));
+    g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
+    g.drawText("VIRTUAL ANALOG", 38, 107, 172, 11, juce::Justification::centredLeft);
+}
+
+void OpenAN1xEditor::drawSignalFlowDiagram(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const {
+    // 6-stage interactive analog signal path silkscreen
+    static constexpr const char* kStages[6] = { "LFO/FM", "VCO 1/2", "MIX", "VCF", "VCA", "MDSP" };
+
+    // Map active firmware Knob Group (0..7) -> highlighted stage(s)
+    bool stageLit[6] = { false, false, false, false, false, false };
+    switch (activeGroup) {
+        case 0: stageLit[0] = true; break;                        // PITCH/LFO
+        case 1: stageLit[0] = true; stageLit[1] = true; break;    // SYNC/FM
+        case 2: case 3: stageLit[1] = true; break;                // VCO 1 / VCO 2
+        case 4: stageLit[2] = true; stageLit[3] = true; break;    // MIX/VCF
+        case 5: stageLit[3] = true; break;                        // VCF
+        case 6: stageLit[4] = true; stageLit[5] = true; break;    // VCA / FX
+        default: stageLit[5] = true; break;                       // ASSIGN
+    }
+
+    const float gap = 11.0f;
+    const float boxW = (r.getWidth() - gap * 5.0f) / 6.0f;
+    const float cy = r.getCentreY();
+
+    for (int i = 0; i < 6; ++i) {
+        auto box = juce::Rectangle<float>(r.getX() + float(i) * (boxW + gap), r.getY() + 1.0f, boxW, r.getHeight() - 2.0f);
+        const bool lit = stageLit[i];
+
+        if (lit) {
+            g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.22f));
+            g.fillRoundedRectangle(box.expanded(1.0f), 3.5f);
+            g.setColour(juce::Colour(0xFF0E2C59));
+            g.fillRoundedRectangle(box, 3.0f);
+            g.setColour(juce::Colour(Palette::kAccentCyan));
+            g.drawRoundedRectangle(box, 3.0f, 1.1f);
+            g.setColour(juce::Colours::white);
+        } else {
+            g.setColour(juce::Colour(0xFF0B1C3A).withAlpha(0.68f));
+            g.fillRoundedRectangle(box, 3.0f);
+            g.setColour(juce::Colour(Palette::kSilkRule).withAlpha(0.45f));
+            g.drawRoundedRectangle(box, 3.0f, 0.8f);
+            g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.85f));
+        }
+
+        g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+        g.drawFittedText(kStages[i], box.toNearestInt(), juce::Justification::centred, 1);
+
+        // Silkscreen signal routing arrow between stages
+        if (i < 5) {
+            float ax0 = box.getRight() + 1.5f;
+            float ax1 = box.getRight() + gap - 2.0f;
+            g.setColour(juce::Colour(lit ? Palette::kAccentCyan : Palette::kSilkMuted).withAlpha(lit ? 0.85f : 0.45f));
+            g.drawLine(ax0, cy, ax1, cy, 1.1f);
+            g.drawLine(ax1 - 2.6f, cy - 2.3f, ax1, cy, 1.1f);
+            g.drawLine(ax1 - 2.6f, cy + 2.3f, ax1, cy, 1.1f);
         }
     }
-}
-
-void OpenAN1xEditor::drawStereoMeters(juce::Graphics& g, juce::Rectangle<float> r) const {
-    g.setColour(juce::Colour(0xFF070B13));
-    g.fillRoundedRectangle(r, 4.0f);
-    g.setColour(juce::Colour(0xFF283E63));
-    g.drawRoundedRectangle(r, 4.0f, 0.9f);
-
-    const float peaks[2] = { snap_.peakL, snap_.peakR };
-    const char* chLbl[2] = { "L", "R" };
-    constexpr int kSegs = 12;
-
-    for (int ch = 0; ch < 2; ++ch) {
-        float ry = r.getY() + 5.0f + float(ch) * 13.0f;
-        g.setColour(juce::Colour(Palette::kSilkSub));
-        g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
-        g.drawText(chLbl[ch], int(r.getX() + 5.0f), int(ry - 1.0f), 12, 12, juce::Justification::centredLeft);
-
-        float db = (peaks[ch] > 1e-4f) ? (20.0f * std::log10(peaks[ch])) : -60.0f;
-        float norm = std::clamp((db + 42.0f) / 42.0f, 0.0f, 1.0f);
-        int litCount = int(std::lround(norm * float(kSegs)));
-
-        for (int s = 0; s < kSegs; ++s) {
-            float sx = r.getX() + 20.0f + float(s) * 7.4f;
-            auto seg = juce::Rectangle<float>(sx, ry + 1.0f, 5.4f, 8.5f);
-            juce::Colour col = (s >= 10) ? juce::Colour(Palette::kLedRed)
-                             : (s >= 7)  ? juce::Colour(Palette::kAccentAmber)
-                                         : juce::Colour(Palette::kLedGreen);
-            g.setColour(s < litCount ? col : col.withAlpha(0.14f));
-            g.fillRoundedRectangle(seg, 1.2f);
-        }
-    }
-}
-
-void OpenAN1xEditor::drawModuleFrame(juce::Graphics& g, juce::Rectangle<float> r,
-                                     const juce::String& title, const juce::String& rightTag) const {
-    // Recessed dark-cobalt sub-panel with crisp Yamaha silkscreen border
-    g.setColour(juce::Colour(Palette::kPanelInset).withAlpha(0.68f));
-    g.fillRoundedRectangle(r, 6.0f);
-    g.setColour(juce::Colour(Palette::kSilkLine));
-    g.drawRoundedRectangle(r, 6.0f, 1.0f);
-
-    // Silkscreen title header with subtle horizontal rule
-    auto hdr = r.reduced(10.0f, 5.0f).removeFromTop(15.0f);
-    g.setColour(juce::Colour(Palette::kSilkWhite));
-    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-    g.drawText(title, hdr.toNearestInt(), juce::Justification::centredLeft);
-
-    if (rightTag.isNotEmpty()) {
-        g.setColour(juce::Colour(Palette::kAccentCyan));
-        g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-        g.drawText(rightTag, hdr.toNearestInt(), juce::Justification::centredRight);
-    }
-
-    g.setColour(juce::Colour(Palette::kSilkLine).withAlpha(0.45f));
-    g.drawHorizontalLine(int(hdr.getBottom() + 3.0f), r.getX() + 10.0f, r.getRight() - 10.0f);
 }
 
 void OpenAN1xEditor::drawFxStatusStrip(juce::Graphics& g, juce::Rectangle<float> r) const {
-    g.setColour(juce::Colour(0xFF0A111F));
-    g.fillRoundedRectangle(r, 5.0f);
-    g.setColour(juce::Colour(0xFF314D79));
-    g.drawRoundedRectangle(r, 5.0f, 1.0f);
+    // Recessed smoked-glass YSS233 MDSP Effects module
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.fillRoundedRectangle(r, 6.0f);
+    auto body = r.reduced(1.0f);
+    juce::ColourGradient bg(juce::Colour(0xFF101826), body.getX(), body.getY(),
+                            juce::Colour(0xFF060A11), body.getX(), body.getBottom(), false);
+    g.setGradientFill(bg);
+    g.fillRoundedRectangle(body, 5.5f);
+    g.setColour(juce::Colour(0xFF2B4369));
+    g.drawRoundedRectangle(body, 5.5f, 1.0f);
 
-    auto inner = r.reduced(10.0f, 6.0f);
-    auto top = inner.removeFromTop(16.0f);
-    g.setColour(juce::Colour(Palette::kSilkSub));
-    g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
+    auto inner = body.reduced(10.0f, 6.0f);
+    auto top = inner.removeFromTop(14.0f);
+
+    g.setColour(juce::Colour(Palette::kSilkMuted));
+    g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
     g.drawText("YSS233 MDSP EFFECTS", top.toNearestInt(), juce::Justification::centredLeft);
 
-    bool fxOn = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
-    g.setColour(fxOn ? juce::Colour(Palette::kLedGreen) : juce::Colour(Palette::kSilkSub));
-    g.drawText(fxOn ? "ACTIVE" : "BYPASSED", top.toNearestInt(), juce::Justification::centredRight);
+    const bool fxOn = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+    drawLedJewel(g, { top.getRight() - 48.0f, top.getCentreY() - 2.5f, 5.5f, 5.5f },
+                 juce::Colour(Palette::kLedGreen), fxOn, 0.95f);
+    g.setColour(fxOn ? juce::Colour(Palette::kLedGreen) : juce::Colour(Palette::kSilkMuted));
+    g.drawText(fxOn ? "ACTIVE" : "BYPASS", top.toNearestInt(), juce::Justification::centredRight);
 
-    auto row1 = inner.removeFromTop(18.0f);
-    g.setColour(juce::Colour(Palette::kSilkWhite));
-    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-    juce::String variStr = juce::String("VARI: ") + getVariationFxName(snap_.variType)
-                         + " (" + juce::String(int(std::lround(snap_.variWet * 100.0f / 127.0f))) + "%)";
-    g.drawFittedText(variStr, row1.removeFromLeft(168.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+    // 3 structured effect slots: VARIATION | DELAY | REVERB
+    inner.removeFromTop(3.0f);
+    auto mid = inner.removeFromTop(21.0f);
+    const float wVari = 152.0f, wDly = 78.0f;
 
-    juce::String dlyRev = juce::String("DLY ") + juce::String(int(snap_.delayLvl))
-                        + "  |  REV " + juce::String(int(snap_.revLvl));
-    g.setColour(juce::Colour(Palette::kAccentCyan));
-    g.drawFittedText(dlyRev, row1.toNearestInt(), juce::Justification::centredRight, 1);
+    auto drawCell = [&](juce::Rectangle<float> c, const juce::String& k, const juce::String& v, juce::Colour vc) {
+        g.setColour(juce::Colour(0xFF0A111D));
+        g.fillRoundedRectangle(c, 3.0f);
+        g.setColour(juce::Colour(0xFF223759));
+        g.drawRoundedRectangle(c, 3.0f, 0.75f);
+        auto t = c.reduced(6.0f, 0.0f);
+        g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.75f));
+        g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
+        g.drawText(k, t.toNearestInt(), juce::Justification::centredLeft);
+        g.setColour(vc);
+        g.setFont(juce::FontOptions(9.6f, juce::Font::bold));
+        g.drawFittedText(v, t.toNearestInt(), juce::Justification::centredRight, 1);
+    };
 
-    auto row2 = inner;
-    g.setColour(juce::Colour(Palette::kSilkSub).withAlpha(0.85f));
-    g.setFont(juce::FontOptions(9.0f));
+    juce::String variVal = juce::String(getVariationFxName(snap_.variType))
+                         + " " + juce::String(int(std::lround(snap_.variWet * 100.0f / 127.0f))) + "%";
+    drawCell(mid.removeFromLeft(wVari), "VARI", variVal, juce::Colours::white);
+    mid.removeFromLeft(6.0f);
+    drawCell(mid.removeFromLeft(wDly), "DLY", juce::String(int(snap_.delayLvl)), juce::Colour(Palette::kAccentCyan));
+    mid.removeFromLeft(6.0f);
+    drawCell(mid, "REV", juce::String(int(snap_.revLvl)), juce::Colour(Palette::kAccentCyan));
+
+    // Bottom ROM / polyphony strip
+    inner.removeFromTop(3.0f);
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.75f));
+    g.setFont(juce::FontOptions(8.4f));
     juce::String romInfo = snap_.romLoaded
-        ? ("ROM: " + (snap_.romFilename.isNotEmpty() ? snap_.romFilename : juce::String("AN1x 1.04")) + "  |  10-Voice Poly")
+        ? ("ROM: " + (snap_.romFilename.isNotEmpty() ? snap_.romFilename : juce::String("AN1x 1.04"))
+           + "  |  10-Voice Dual-VOP3  |  44.1 kHz")
         : "No ROM loaded - drag & drop YAMAHA AN1x 1.04.zip or .bin";
-    g.drawFittedText(romInfo, row2.toNearestInt(), juce::Justification::centredLeft, 1);
+    g.drawFittedText(romInfo, inner.toNearestInt(), juce::Justification::centredLeft, 1);
+}
+
+void OpenAN1xEditor::drawVoiceNumberBadge(juce::Graphics& g, juce::Rectangle<float> r) const {
+    // Recessed smoked-glass luminous 3-digit voice counter badge
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.fillRoundedRectangle(r, 5.5f);
+    auto glass = r.reduced(1.0f);
+    juce::ColourGradient bg(juce::Colour(0xFF0A101B), glass.getX(), glass.getY(),
+                            juce::Colour(0xFF04070D), glass.getX(), glass.getBottom(), false);
+    g.setGradientFill(bg);
+    g.fillRoundedRectangle(glass, 4.8f);
+    g.setColour(juce::Colour(0xFF2D4975));
+    g.drawRoundedRectangle(glass, 4.8f, 1.0f);
+
+    juce::String digits = snap_.romLoaded
+        ? juce::String::formatted("%03d", snap_.currentVoice + 1)
+        : "---";
+
+    // Soft phosphor glow + crisp luminous readout
+    g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+    g.setColour(juce::Colour(Palette::kLcdGlowCtr).withAlpha(0.24f));
+    g.drawText(digits, glass.translated(0.0f, 0.5f).toNearestInt(), juce::Justification::centred);
+    g.setColour(snap_.romLoaded ? juce::Colour(Palette::kLcdGlowCtr) : juce::Colour(Palette::kSilkMuted));
+    g.drawText(digits, glass.toNearestInt(), juce::Justification::centred);
+}
+
+void OpenAN1xEditor::drawHardwareSpecPlate(juce::Graphics& g, juce::Rectangle<float> r) const {
+    // Authentic recessed anodized metal Yamaha serial/architecture nameplate with rivets
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.fillRoundedRectangle(r, 5.5f);
+    auto plate = r.reduced(1.0f);
+    juce::ColourGradient grad(juce::Colour(0xFF141E2F), plate.getX(), plate.getY(),
+                              juce::Colour(0xFF090F1A), plate.getX(), plate.getBottom(), false);
+    g.setGradientFill(grad);
+    g.fillRoundedRectangle(plate, 5.0f);
+    g.setColour(juce::Colour(0xFF314D78));
+    g.drawRoundedRectangle(plate, 5.0f, 1.0f);
+
+    // 2 tiny machined aluminum rivets on left/right center
+    auto drawRivet = [&](float rx, float ry) {
+        g.setColour(juce::Colours::black.withAlpha(0.6f));
+        g.fillEllipse(rx - 2.6f, ry - 2.6f, 5.2f, 5.2f);
+        g.setColour(juce::Colour(0xFF6B81A3));
+        g.fillEllipse(rx - 2.0f, ry - 2.0f, 4.0f, 4.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.4f));
+        g.fillEllipse(rx - 1.2f, ry - 1.3f, 1.4f, 1.4f);
+    };
+    drawRivet(plate.getX() + 8.0f, plate.getCentreY());
+    drawRivet(plate.getRight() - 8.0f, plate.getCentreY());
+
+    auto text = plate.reduced(18.0f, 7.0f);
+    g.setColour(juce::Colour(Palette::kChromeLight));
+    g.setFont(juce::FontOptions(9.8f, juce::Font::bold));
+    g.drawFittedText("AN1x VIRTUAL ANALOG", text.removeFromTop(14.0f).toNearestInt(), juce::Justification::centred, 1);
+
+    g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.88f));
+    g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+    g.drawFittedText("H8/3002  |  DUAL YSS236", text.removeFromTop(13.0f).toNearestInt(), juce::Justification::centred, 1);
+
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.85f));
+    g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
+    g.drawFittedText("10-VOICE PHYSICAL MODELING", text.removeFromTop(12.0f).toNearestInt(), juce::Justification::centred, 1);
+
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.55f));
+    g.setFont(juce::FontOptions(7.6f, juce::Font::bold));
+    g.drawFittedText("1997 YAMAHA  |  OPENAN1x", text.toNearestInt(), juce::Justification::centred, 1);
 }
 
 void OpenAN1xEditor::paint(juce::Graphics& g) {
-    // 1. Metallic Yamaha AN1x Cobalt-Blue Main Chassis
-    juce::ColourGradient chassis(juce::Colour(Palette::kCobaltTop), 0.0f, 48.0f,
-                                 juce::Colour(Palette::kCobaltBot), 0.0f, 396.0f, false);
-    chassis.addColour(0.45, juce::Colour(Palette::kCobaltMid));
-    g.setGradientFill(chassis);
-    g.fillRect(0, 46, kWidth, 352);
+    // 1. Metallic Cobalt Brushed-Aluminum Faceplate + Keybed + Side Cheeks + Studio Bar
+    drawCobaltFaceplate(g);
+    drawSideCheeks(g);
+    drawTopStudioBar(g);
 
-    // Subtle horizontal brushed-aluminum micro-sheen lines across cobalt chassis
-    g.setColour(juce::Colours::white.withAlpha(0.024f));
-    for (int y = 52; y < 394; y += 3) {
-        g.drawHorizontalLine(y, 12.0f, float(kWidth - 12));
-    }
+    // 2. Left Wing: Iconic Chrome AN1x Emblem
+    drawLeftBrandEmblem(g);
 
-    // Dark anodized side cheek rails
-    g.setColour(juce::Colour(Palette::kChassisDark));
-    g.fillRect(0, 48, 12, kHeight - 48);
-    g.fillRect(kWidth - 12, 48, 12, kHeight - 48);
-    g.setColour(juce::Colour(0xFF334D77).withAlpha(0.65f));
-    g.drawVerticalLine(12, 48.0f, float(kHeight));
-    g.drawVerticalLine(kWidth - 13, 48.0f, float(kHeight));
+    // 3. Center-Left: Control Matrix Header + Interactive Signal-Flow Silkscreen
+    const int activeGroup = getActiveKnobGroupIndex();
+    g.setColour(juce::Colour(Palette::kSilkBright));
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.drawText("CONTROL MATRIX", 236, 48, 170, 14, juce::Justification::centredLeft);
 
-    // Bottom keyboard bed housing + classic crimson felt dust strip
-    g.setColour(juce::Colour(0xFF0A0D14));
-    g.fillRect(12, 396, kWidth - 24, kHeight - 396);
-    g.setColour(juce::Colour(0xFF7B1522));
-    g.fillRect(20, 398, kWidth - 40, 4);
-    g.setColour(juce::Colour(0xFF2B3E5E));
-    g.drawHorizontalLine(396, 12.0f, float(kWidth - 12));
+    g.setColour(juce::Colour(Palette::kAccentCyan));
+    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    g.drawText(juce::String("GROUP: ") + getKnobGroupTitle(activeGroup),
+               420, 48, 208, 14, juce::Justification::centredRight);
 
-    // 2. Top Header & Live Hardware Meters
-    drawHeaderBar(g);
-    drawVoiceTelemetry(g, voiceTelemetryRect_);
-    drawStereoMeters(g, stereoMeterRect_);
+    drawSignalFlowDiagram(g, signalFlowRect_, activeGroup);
 
-    // 3. Silkscreened Control Modules
-    int activeGroup = getActiveKnobGroupIndex();
-    drawModuleFrame(g, perfBoxRect_,   "PERFORMANCE");
-    drawModuleFrame(g, matrixBoxRect_, "CONTROL MATRIX", juce::String("GROUP: ") + getKnobGroupTitle(activeGroup));
-    drawModuleFrame(g, lcdBoxRect_,    "DISPLAY / SCENES",
-                    snap_.romLoaded ? juce::String::formatted("VOICE %03d", snap_.currentVoice + 1) : juce::String("OFFLINE"));
-    drawModuleFrame(g, keypadBoxRect_, "VOICE / DATA");
-
-    // 4. Dynamic Silkscreen Labels under the 8 Control Knobs
+    // Dynamic silkscreen labels + dark-glass 0..127 hardware readouts under all 8 knobs
     for (int i = 0; i < 8; ++i) {
-        g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
+        g.setColour(juce::Colour(Palette::kSilkBright).withAlpha(0.95f));
         g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
         g.drawFittedText(getKnobParamLabel(activeGroup, i),
                          knobLabelRects_[size_t(i)].toNearestInt(),
                          juce::Justification::centred, 1);
+
+        auto vr = knobValueRects_[size_t(i)];
+        g.setColour(juce::Colour(0xFF070C16).withAlpha(0.88f));
+        g.fillRoundedRectangle(vr, 3.0f);
+        g.setColour(juce::Colour(0xFF2B4670));
+        g.drawRoundedRectangle(vr, 3.0f, 0.75f);
+
+        const int val127 = int(std::lround(knobs_[size_t(i)].getValue() * 127.0));
+        g.setColour(juce::Colour(Palette::kAccentCyan).withAlpha(0.92f));
+        g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
+        g.drawText(juce::String(val127), vr.toNearestInt(), juce::Justification::centred);
     }
 
-    // 5. Live MDSP Effects & Hardware Strip
-    drawFxStatusStrip(g, fxStatusRect_);
+    // Silkscreen Parameter Group Select bracket divider
+    {
+        const float y = 324.0f;
+        g.setColour(juce::Colour(Palette::kSilkRule).withAlpha(0.45f));
+        g.drawHorizontalLine(int(y), 236.0f, 344.0f);
+        g.drawHorizontalLine(int(y), 520.0f, 628.0f);
+        g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.90f));
+        g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+        g.drawText("PARAMETER GROUP SELECT", 344, 317, 176, 14, juce::Justification::centred);
+    }
+
+    // 4. Center-Right: YSS233 MDSP Effects Strip
+    drawFxStatusStrip(g, fxStripRect_);
+
+    // 5. Right Wing: Voice / Data Header + 3-Digit Voice Badge + Step Label + Hardware Plate
+    g.setColour(juce::Colour(Palette::kSilkBright));
+    g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+    g.drawText("VOICE / DATA", 1016, 51, 104, 14, juce::Justification::centredLeft);
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.85f));
+    g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
+    g.drawText("USER / FACTORY", 1016, 67, 104, 12, juce::Justification::centredLeft);
+
+    drawVoiceNumberBadge(g, voiceBadgeRect_);
+
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.85f));
+    g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
+    g.drawText("PROGRAM STEP", 1016, 301, 188, 12, juce::Justification::centred);
+
+    drawHardwareSpecPlate(g, specPlateRect_);
 
     // 6. Drag-and-drop overlay highlight
     if (dragOver_) {

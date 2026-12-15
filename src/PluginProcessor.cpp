@@ -482,6 +482,7 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     for (int v = 0; v < 10; ++v) {
         s.voiceLevels[size_t(v)] = board_.getVoiceLevel(v);
     }
+    board_.copyScopeSamples(s.scope.data(), openan1x::AN1xBoard::kScopeSize);
 
     const auto& fx = board_.getMdsp().getParams();
     s.variType = fx.variType;
