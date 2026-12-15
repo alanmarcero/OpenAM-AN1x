@@ -206,6 +206,7 @@ void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
 
 AN1xLookAndFeel::AN1xLookAndFeel() {
     setColour(juce::PopupMenu::backgroundColourId, juce::Colour(0xFF141B26));
+    setColour(juce::PopupMenu::headerTextColourId, juce::Colour(Palette::kLogoGoldHi));
     setColour(juce::PopupMenu::textColourId, juce::Colour(Palette::kSilkWhite));
     setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xFF28558C));
     setColour(juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
@@ -245,6 +246,9 @@ void AN1xLookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle
         g.setColour(juce::Colour(Palette::kBandTeal));
         g.fillEllipse(float(r.getX()), float(r.getCentreY() - 3), 6.0f, 6.0f);
         r.removeFromLeft(12);
+    }
+    if (hasSubMenu) {
+        r.removeFromRight(14);
     }
     g.setColour(textColourToUse ? *textColourToUse
                                 : (isHighlighted ? juce::Colours::white : juce::Colour(Palette::kSilkWhite)));

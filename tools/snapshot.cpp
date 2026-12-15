@@ -212,6 +212,93 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         const bool restored = (proc.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f) == before;
         check(toggled && restored, "Schematic EFFECT click toggles fx_enabled cleanly via shared helper");
     }
+
+    // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
+    {
+        std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
+        // Valid big-endian H8/3002 reset vector -> 0x000100, where opcode 0x0180 (SLEEP) idles cleanly
+        synthRom[0] = 0x00; synthRom[1] = 0x00; synthRom[2] = 0x01; synthRom[3] = 0x00;
+        synthRom[0x100] = 0x01; synthRom[0x101] = 0x80;
+
+        const juce::File tmpRom = juce::File::createTempFile(".an1x_test.bin");
+        const bool wroteRom = tmpRom.replaceWithData(synthRom.data(), synthRom.size());
+        bool romResetFlowOk = false;
+        if (wroteRom) {
+            OpenAN1xProcessor romProc;
+            const bool loaded = romProc.loadRomFromFile(tmpRom, false);
+            romProc.setEditRotaryPosition(4);
+            const bool latched4 = (romProc.getUiSnapshot().editRotaryPos == 4);
+
+            romProc.triggerFactoryReset();
+            const bool resetAfterFactory = (romProc.getUiSnapshot().editRotaryPos == 0);
+
+            romProc.setEditRotaryPosition(3);
+            const bool latched3 = (romProc.getUiSnapshot().editRotaryPos == 3);
+            romProc.triggerDiagnosticMode();
+            const bool resetAfterDiag = (romProc.getUiSnapshot().editRotaryPos == 0);
+
+            juce::MemoryBlock savedRomState;
+            romProc.getStateInformation(savedRomState);
+            romProc.setEditRotaryPosition(2);
+            const bool latched2 = (romProc.getUiSnapshot().editRotaryPos == 2);
+            romProc.setStateInformation(savedRomState.getData(), int(savedRomState.getSize()));
+            const bool resetAfterRestore = (romProc.getUiSnapshot().editRotaryPos == 0);
+
+            romProc.setEditRotaryPosition(5);
+            const bool reloaded = romProc.loadRomFromFile(tmpRom, false);
+            const bool resetAfterReload = (romProc.getUiSnapshot().editRotaryPos == 0);
+
+            romResetFlowOk = loaded && latched4 && resetAfterFactory && latched3 && resetAfterDiag &&
+                             latched2 && resetAfterRestore && reloaded && resetAfterReload;
+        }
+        tmpRom.deleteFile();
+        check(romResetFlowOk,
+              "ROM-loaded editRotaryPos_ resets cleanly across factoryReset, diagnosticMode, setStateInformation, and reload");
+    }
+
+    // 11. Patch browser popup anchors to preset bar rect (not full 1340x610 panel) and watches An1xPanel deletion
+    {
+        const auto presetAnchor = ed.panel().getPresetBarRect().withTrimmedRight(52.0f).toNearestInt();
+        const auto opts = ed.panel().makePatchBrowserOptions(&ed.panel(), presetAnchor);
+        const auto area = opts.getTargetScreenArea();
+        const bool anchorTight = (area.getWidth() == presetAnchor.getWidth() &&
+                                  area.getHeight() == presetAnchor.getHeight() &&
+                                  area.getHeight() < 40);
+        const bool watchesDeletion = opts.getParentComponent() == nullptr &&
+                                     opts.getTargetComponent() == &ed.panel();
+        check(anchorTight && watchesDeletion,
+              "Patch browser popup anchors tightly to top-bar preset pill rather than full panel bounds");
+    }
+
+    // 12. Live PopupMenu open with AN1xLookAndFeel + immediate OpenAN1xEditor teardown dismisses cleanly
+    {
+        auto tempEd = std::unique_ptr<OpenAN1xEditor>(static_cast<OpenAN1xEditor*>(proc.createEditor()));
+        const auto anchor = tempEd->panel().getPresetBarRect().withTrimmedRight(52.0f).toNearestInt();
+        const int modalsBefore = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+        tempEd->panel().openPatchBrowser(&tempEd->panel(), anchor);
+        const int modalsWhileOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+        tempEd.reset(); // ~An1xPanel must dismiss active menus and release AN1xLookAndFeel cleanly
+        const int modalsAfterReset = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+        // Pump the message loop so the deferred async showMenuAsync callback & MenuWindow cleanup execute
+        // AFTER An1xPanel is destroyed, proving SafePointer prevents use-after-free at runtime.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+        const bool anyMenuLeft = juce::PopupMenu::dismissAllActiveMenus();
+        check(modalsWhileOpen > modalsBefore && modalsAfterReset == modalsBefore && !anyMenuLeft,
+              "OpenAN1xEditor teardown dismisses live PopupMenu and runs post-destroy async callback safely");
+    }
+
+    // 13. File drag-and-drop filters unrelated files and loads ROMs before SysEx banks
+    {
+        const auto plan = OpenAN1xEditor::classifyDroppedFiles({
+            "README.txt", "bank.syx", ".DS_Store", "YAMAHA-AN1x-1.04.BIN", "extra.zip"
+        });
+        const bool planOk = (plan.romFiles.size() == 2 &&
+                             plan.romFiles[0] == "YAMAHA-AN1x-1.04.BIN" &&
+                             plan.romFiles[1] == "extra.zip" &&
+                             plan.sysexFiles.size() == 1 &&
+                             plan.sysexFiles[0] == "bank.syx");
+        check(planOk, "classifyDroppedFiles ignores unrelated files and orders ROMs before .syx");
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {

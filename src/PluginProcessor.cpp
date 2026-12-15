@@ -514,9 +514,9 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     for (int i = 0; i < 8; ++i) {
         s.ledKnobGroup[size_t(i)] = s.romLoaded && board_.isLedLit(kGroupLeds[i]);
     }
-    const int hwRotary = board_.getRotaryPosition();
-    if (board_.isRomLoaded() && hwRotary >= 0) {
-        editRotaryPos_ = hwRotary;
+    if (board_.isRomLoaded()) {
+        const int hwRotary = board_.getRotaryPosition();
+        editRotaryPos_ = (hwRotary >= 0) ? hwRotary : 0;
     }
     s.editRotaryPos = editRotaryPos_;
 
