@@ -18,10 +18,11 @@ struct Palette {
     static constexpr uint32_t kSceneBg       = 0xFF273C61;
 
     // Iconic AN1x 4-color horizontal matrix bands
-    static constexpr uint32_t kBandDark      = 0xFF192130;
+    static constexpr uint32_t kBandSyncBlue  = 0xFF2B4678;
+    static constexpr uint32_t kBandDark      = 0xFF141A24;
     static constexpr uint32_t kBandBlue      = 0xFF3A5B99;
     static constexpr uint32_t kBandTeal      = 0xFF28B795;
-    static constexpr uint32_t kBandWhite     = 0xFFE5E9EE;
+    static constexpr uint32_t kBandWhite     = 0xFFE6EAEF;
     static constexpr uint32_t kBandGold      = 0xFFC5A664;
     static constexpr uint32_t kLogoGoldHi    = 0xFFE3CA91;
     static constexpr uint32_t kLogoGoldLo    = 0xFFB89452;
@@ -87,17 +88,21 @@ public:
         ScalePill,
         NavArrow,
         ScenePill,
+        CtrlPill,
         GroupTile,
         KeypadPill,
-        PerfPill
+        PerfPill,
+        PerfPillSilver
     };
 
     An1xButton(const juce::String& label, Style style = Style::PerfPill);
+    ~An1xButton() override;
 
-    void setLabel(const juce::String& text) { label_ = text; repaint(); }
+    void setLabel(const juce::String& text);
     void setTileColour(juce::Colour bg, juce::Colour ink) { tileBg_ = bg; tileInk_ = ink; repaint(); }
     void setLedLit(bool lit);
     void setActive(bool active);
+    void setPromptHighlight(bool prompt);
     bool isLedLit() const { return ledLit_; }
 
     std::function<void(bool pressed)> onStateChange;
@@ -116,6 +121,7 @@ private:
     juce::Colour tileInk_{ Palette::kSilkWhite };
     bool ledLit_  = false;
     bool active_  = false;
+    bool prompt_  = false;
     bool pressed_ = false;
     bool hovered_ = false;
 };
@@ -149,6 +155,7 @@ private:
 class WheelControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     WheelControl(const juce::String& name, bool springReturn);
+    ~WheelControl() override;
 
     void setValue(float v, bool notify = false);
     float getValue() const { return value_; }
@@ -160,6 +167,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
 
 private:
     juce::String name_;
@@ -173,6 +181,7 @@ private:
 class RibbonControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     RibbonControl();
+    ~RibbonControl() override;
 
     std::function<void(float x0to1, float z0to1, bool touched)> onTouch;
 

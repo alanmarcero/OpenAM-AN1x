@@ -9,7 +9,6 @@
 namespace an1xui {
 
 // Authentic 1997 Yamaha AN1x Transreflective Sage-Green 10+5 Custom HD44780 LCD
-// paired with a compact dark-glass YSS233 MDSP FX summary strip directly underneath.
 class AN1xLcdView : public juce::Component, public juce::SettableTooltipClient {
 public:
     struct State {
@@ -25,15 +24,16 @@ public:
         float activeKnobNorm = 0.5f;
         juce::String toast;
 
-        uint8_t variType = 0;
-        uint8_t variWet  = 0;
-        uint8_t delayLvl = 0;
-        uint8_t revLvl   = 0;
+        bool operator==(const State& o) const;
+        bool operator!=(const State& o) const { return !(*this == o); }
     };
 
     AN1xLcdView();
 
     void setState(const State& s);
+
+    static const char* getVariationFxName(uint8_t variType);
+    static std::pair<juce::String, juce::String> splitLcdRows(const juce::String& ddram15);
 
     std::function<void()> onClick;
 
@@ -46,10 +46,8 @@ private:
     State state_;
     bool hovered_ = false;
 
-    static const char* getVariationFxName(uint8_t variType);
     void drawDotChar(juce::Graphics& g, float x, float y, float cellW, float cellH, char ch) const;
     void drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) const;
-    void drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) const;
 };
 
 } // namespace an1xui

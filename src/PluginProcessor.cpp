@@ -363,6 +363,39 @@ void OpenAN1xProcessor::setPanelSwitch(openan1x::AN1xBoard::SwitchId sw, bool pr
     }
 }
 
+void OpenAN1xProcessor::setEditRotaryPosition(int pos0to5) {
+    const int clamped = std::clamp(pos0to5, 0, 5);
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        editRotaryPos_ = clamped;
+        if (!board_.isRomLoaded()) {
+            refreshSnapshotLocked();
+            return;
+        }
+        // Latch selected contact on the physical 6-position wafer switch (col 7 bits 2..7)
+        board_.setRotaryPosition(clamped);
+        advanceOfflineMsLocked(35.0);
+        refreshSnapshotLocked();
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void OpenAN1xProcessor::triggerSceneControlMorph() {
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        if (!board_.isRomLoaded()) return;
+        // Yamaha AN1x engages Scene Control (Mod-Wheel Morph) on simultaneous Scene 1 + Scene 2 press
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, true);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, true);
+        advanceOfflineMsLocked(45.0);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, false);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
+        advanceOfflineMsLocked(35.0);
+        refreshSnapshotLocked();
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
 void OpenAN1xProcessor::setHardwareKnob(int knob0to7, float norm0to1) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     if (!board_.isRomLoaded()) return;
@@ -477,6 +510,7 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     for (int i = 0; i < 8; ++i) {
         s.ledKnobGroup[size_t(i)] = s.romLoaded && board_.isLedLit(kGroupLeds[i]);
     }
+    s.editRotaryPos = editRotaryPos_;
 
     s.peakL = board_.getPeakL();
     s.peakR = board_.getPeakR();

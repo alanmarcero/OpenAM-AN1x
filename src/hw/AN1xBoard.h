@@ -97,6 +97,8 @@ public:
     // Front Panel Switch Matrix (64 switches across 8 columns x 8 bits)
     void setSwitch(int col, int bit, bool pressed);
     void setPanelSwitch(SwitchId sw, bool pressed);
+    void setRotaryPosition(int pos0to5);
+    int  getRotaryPosition() const;
     void clearAllSwitches();
     // Cold boot into the built-in Yamaha AN1x Factory Diagnostic Test Mode (holds Ten0 + PgDec + PgInc)
     void bootDiagnosticMode();

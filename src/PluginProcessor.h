@@ -28,6 +28,7 @@ public:
         bool ledScene1 = true;
         bool ledScene2 = false;
         std::array<bool, 8> ledKnobGroup{}; // PtLfo, SyncFm, Vco1, Vco2, MixVcf, Vcf, Vca, Assign
+        int editRotaryPos = 0;
 
         // Live audio, 10-voice VOP3 telemetry, and real-time waveform scope
         float peakL = 0.0f;
@@ -73,6 +74,8 @@ public:
     bool loadRomFromFile(const juce::File& file, bool persistPath = true);
     bool loadSysexFromFile(const juce::File& file);
     void setPanelSwitch(openan1x::AN1xBoard::SwitchId sw, bool pressed);
+    void setEditRotaryPosition(int pos0to5);
+    void triggerSceneControlMorph();
     void setHardwareKnob(int knob0to7, float norm0to1);
     void setPitchBendWheel(float normMinus1ToPlus1);
     void setModWheel(float norm0to1);
@@ -96,6 +99,7 @@ private:
     openan1x::AN1xBoard board_;
 
     std::array<float, 8> lastKnobSent_{ 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    int  editRotaryPos_ = 0;
     bool auditionDown_ = false;
 
     mutable std::mutex snapMutex_;

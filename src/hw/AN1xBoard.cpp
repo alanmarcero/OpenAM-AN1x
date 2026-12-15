@@ -203,6 +203,27 @@ void AN1xBoard::setPanelSwitch(SwitchId sw, bool pressed) {
     if (col >= 0 && bit >= 0) setSwitch(col, bit, pressed);
 }
 
+void AN1xBoard::setRotaryPosition(int pos0to5) {
+    // Physical 6-position wafer switch on col 7 bits 2..7: break-before-make, holds selected contact closed
+    static constexpr SwitchId kRota[6] = {
+        SwitchId::Rota1, SwitchId::Rota2, SwitchId::Rota3,
+        SwitchId::Rota4, SwitchId::Rota5, SwitchId::Rota6
+    };
+    const int clamped = std::clamp(pos0to5, 0, 5);
+    for (int i = 0; i < 6; ++i) {
+        setPanelSwitch(kRota[size_t(i)], i == clamped);
+    }
+}
+
+int AN1xBoard::getRotaryPosition() const {
+    static constexpr uint8_t kRotaBits[6] = { 3, 4, 5, 6, 7, 2 };
+    const uint8_t col7 = switchMatrix_[7];
+    for (int i = 0; i < 6; ++i) {
+        if ((col7 & uint8_t(1u << kRotaBits[size_t(i)])) != 0) return i;
+    }
+    return -1;
+}
+
 void AN1xBoard::clearAllSwitches() {
     switchMatrix_.fill(0);
 }

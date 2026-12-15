@@ -20,14 +20,14 @@ struct GroupTileSpec {
 };
 
 static constexpr std::array<GroupTileSpec, 8> kGroupTiles = {{
-    { "SYNC/FM", SwitchId::SyncFm, 1, Palette::kBandDark,  Palette::kSilkWhite },
-    { "PEG/LFO", SwitchId::PtLfo,  0, Palette::kBandDark,  Palette::kSilkWhite },
-    { "VCO 1",   SwitchId::Vco1,   2, Palette::kBandBlue,  Palette::kSilkWhite },
-    { "VCO 2",   SwitchId::Vco2,   3, Palette::kBandBlue,  Palette::kSilkWhite },
-    { "VCF",     SwitchId::Vcf,    5, Palette::kBandTeal,  Palette::kSilkDark  },
-    { "MIX/VCF", SwitchId::MixVcf, 4, Palette::kBandTeal,  Palette::kSilkDark  },
-    { "VCA",     SwitchId::Vca,    6, Palette::kBandWhite, Palette::kSilkDark  },
-    { "ASSIGN",  SwitchId::Assign, 7, Palette::kBandGold,  Palette::kSilkDark  },
+    { "SYNC/FM", SwitchId::SyncFm, 1, Palette::kBandSyncBlue, Palette::kSilkWhite },
+    { "PEG/LFO", SwitchId::PtLfo,  0, Palette::kBandDark,     Palette::kSilkWhite },
+    { "VCO 1",   SwitchId::Vco1,   2, Palette::kBandBlue,     Palette::kSilkWhite },
+    { "VCO 2",   SwitchId::Vco2,   3, Palette::kBandBlue,     Palette::kSilkWhite },
+    { "VCF",     SwitchId::Vcf,    5, Palette::kBandTeal,     Palette::kSilkDark  },
+    { "MIX/VCF", SwitchId::MixVcf, 4, Palette::kBandTeal,     Palette::kSilkDark  },
+    { "VCA",     SwitchId::Vca,    6, Palette::kBandWhite,    Palette::kSilkDark  },
+    { "ASSIGN",  SwitchId::Assign, 7, Palette::kBandGold,     Palette::kSilkDark  },
 }};
 
 // Authentic 64-parameter 1997 Yamaha AN1x knob silkscreen matrix (8 knobs x 8 groups)
@@ -43,14 +43,14 @@ struct KnobCardLegend {
 };
 
 static constexpr std::array<KnobCardLegend, 8> kKnobLegends = {{
-    { "Algorithm",   "PEG Decay",  "Wave",      "Wave",      "Attack",      "VCO1\nLevel",  "Attack",   "ASSIGN 1" },
-    { "Sync Pitch",  "PEG Depth",  "Pitch",     "Pitch",     "Decay",       "VCO2\nLevel",  "Decay",    "ASSIGN 2" },
-    { "Sync Depth",  "PEG Sw",     "Fine",      "Fine",      "Sustain",     "Ring\nMod",    "Sustain",  "ASSIGN 3" },
-    { "Sync Src",    "Port Time",  "Edge",      "Edge",      "Release",     "Noise\nLevel", "Release",  "ASSIGN 4" },
-    { "Sync Pmod",   "LFO1 Wave",  "PW",        "PW",        "VCF\nCutoff", "HPF",          "Feedback", "ASSIGN 5" },
-    { "FM Depth",    "LFO1 Spd",   "PWM\nDep",  "PWM\nDep",  "Reso",        "VCF\nType",    "Volume",   "ASSIGN 6" },
-    { "FM Src1",     "LFO1 Dly",   "PWM\nSrc",  "PWM\nSrc",  "FEG\nDepth",  "Fmod\nDep",    "Amod Dep", "ASSIGN 7" },
-    { "FM Src2",     "LFO2 Spd",   "Pmod\nDep", "Pmod\nDep", "Vel\nSens",   "Key\nTrack",   "Vel Sens", "ASSIGN 8" },
+    { "Algorithm",        "PEG Decay",  "Wave",       "Wave",       "Attack",       "VCO1\nLevel",  "Attack",     "ASSIGN 1" },
+    { "Sync Pitch",       "PEG Depth",  "Pitch",      "Pitch",      "Decay",        "VCO2\nLevel",  "Decay",      "ASSIGN 2" },
+    { "Sync Pitch\nDepth","PEG Sw",     "Fine",       "Fine",       "Sustain",      "Ring\nMod",    "Sustain",    "ASSIGN 3" },
+    { "Sync Pitch\nSrc",  "Port Time",  "Edge",       "Edge",       "Release",      "Noise\nLevel", "Release",    "ASSIGN 4" },
+    { "Sync Pmod\nSw",    "LFO1 Wave",  "PW",         "PW",         "VCF\nCutoff",  "HPF",          "Feedback",   "ASSIGN 5" },
+    { "FM Depth",         "LFO1 Spd",   "PWM\nDepth", "PWM\nDepth", "Resonance",    "VCF\nType",    "Volume",     "ASSIGN 6" },
+    { "FM Src1",          "LFO1 Dly",   "PWM\nSrc",   "PWM\nSrc",   "FEG\nDepth",   "Fmod\nDepth",  "Amod Depth", "ASSIGN 7" },
+    { "FM Src2",          "LFO2 Spd",   "Pmod\nDepth","Pmod\nDepth","Vel\nSens",    "Key\nTrack",   "Vel Sens",   "ASSIGN 8" },
 }};
 
 struct KeypadSpec {
@@ -75,11 +75,6 @@ static constexpr std::array<KeypadSpec, 12> kKeypadSpecs = {{
     { "+", "",       "YES/ENTER", SwitchId::PgInc },
 }};
 
-static constexpr std::array<SwitchId, 6> kRotarySwitches = {
-    SwitchId::Rota1, SwitchId::Rota2, SwitchId::Rota3,
-    SwitchId::Rota4, SwitchId::Rota5, SwitchId::Rota6
-};
-
 static constexpr std::array<float, 3> kZoomScales = { 0.75f, 1.00f, 1.25f };
 
 } // namespace
@@ -98,6 +93,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     prevVoiceBtn_ = std::make_unique<An1xButton>("<", An1xButton::Style::NavArrow);
     prevVoiceBtn_->setTooltip("Previous Voice (MIDI Program Change)");
     prevVoiceBtn_->onClick = [this] {
+        if (!snap_.romLoaded) { openRomChooser(); return; }
         const int cur = processor_.getCurrentProgram();
         processor_.setCurrentProgram((cur + 127) % 128);
         syncFromProcessor();
@@ -107,6 +103,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     nextVoiceBtn_ = std::make_unique<An1xButton>(">", An1xButton::Style::NavArrow);
     nextVoiceBtn_->setTooltip("Next Voice (MIDI Program Change)");
     nextVoiceBtn_->onClick = [this] {
+        if (!snap_.romLoaded) { openRomChooser(); return; }
         const int cur = processor_.getCurrentProgram();
         processor_.setCurrentProgram((cur + 1) % 128);
         syncFromProcessor();
@@ -161,42 +158,52 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     }
     scaleBtns_[1]->setActive(true);
 
-    // Left Inlay: Authentic Recessed VOLUME Knob + SCENE 1/2
+    // Left Inlay: Authentic Recessed VOLUME Knob + SCENE 1/2 + CTRL Scene Morph
     masterSlider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     masterSlider_.setDoubleClickReturnValue(true, 1.0);
     masterSlider_.getProperties().set("drawTicks", true);
     masterSlider_.setTooltip("Master Output Volume");
-    masterSlider_.onValueChange = [this] { repaint(); };
+    masterSlider_.addMouseListener(&knobHoverListener_, false);
     addAndMakeVisible(masterSlider_);
     masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.apvts, "master_volume", masterSlider_);
+    masterSlider_.onValueChange = [this] { repaint(); };
 
     scene2Btn_ = std::make_unique<An1xButton>("2", An1xButton::Style::ScenePill);
-    scene2Btn_->setTooltip("Scene 2 — toggle or morph with Scene 1");
+    scene2Btn_->setTooltip("Scene 2 — secondary scene snapshot");
     bindHardwareSwitch(scene2Btn_, SwitchId::Scene2);
     addAndMakeVisible(*scene2Btn_);
+
+    sceneCtrlBtn_ = std::make_unique<An1xButton>("CTRL", An1xButton::Style::CtrlPill);
+    sceneCtrlBtn_->setTooltip("Scene Control — press Scene 1 + Scene 2 simultaneously for Mod-Wheel Scene Morph");
+    sceneCtrlBtn_->onClick = [this] {
+        processor_.triggerSceneControlMorph();
+        syncFromProcessor();
+    };
+    addAndMakeVisible(*sceneCtrlBtn_);
 
     scene1Btn_ = std::make_unique<An1xButton>("1", An1xButton::Style::ScenePill);
     scene1Btn_->setTooltip("Scene 1 — primary scene snapshot");
     bindHardwareSwitch(scene1Btn_, SwitchId::Scene1);
     addAndMakeVisible(*scene1Btn_);
 
-    // 8 Control Matrix Knobs
+    // 8 Control Matrix Knobs (attach APVTS before wiring onValueChange so lastMovedKnob_ is preserved)
     for (int i = 0; i < 8; ++i) {
         auto& k = knobs_[size_t(i)];
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         k.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         k.setDoubleClickReturnValue(true, 0.5);
         k.setTooltip("AN1x Control Knob " + juce::String(i + 1) + " (10-bit ADC)");
+        k.addMouseListener(&knobHoverListener_, false);
+        addAndMakeVisible(k);
+        knobAttachments_[size_t(i)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            processor_.apvts, "knob_" + juce::String(i + 1), k);
         k.onValueChange = [this, i] {
             lastMovedKnob_ = i;
             processor_.setHardwareKnob(i, float(knobs_[size_t(i)].getValue()));
             repaint();
         };
-        addAndMakeVisible(k);
-        knobAttachments_[size_t(i)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            processor_.apvts, "knob_" + juce::String(i + 1), k);
     }
 
     // 8 Color-Coded Knob Parameter Group Tiles + Transreflective Sage-Green LCD
@@ -208,8 +215,11 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
         addAndMakeVisible(*groupBtns_[size_t(i)]);
     }
 
-    lcdView_.setTooltip("Click to browse all 128 AN1x Factory & User Voices");
-    lcdView_.onClick = [this] { openPatchBrowser(&lcdView_); };
+    lcdView_.setTooltip("Click to browse all 128 AN1x Voices (or load OS ROM when standby)");
+    lcdView_.onClick = [this] {
+        if (!snap_.romLoaded) { openRomChooser(); return; }
+        openPatchBrowser(&lcdView_);
+    };
     addAndMakeVisible(lcdView_);
 
     // Center-right Program Change 4x3 Keypad + 2x2 Performance Switches
@@ -225,7 +235,8 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     bindHardwareSwitch(portaBtn_, SwitchId::Portamento);
     addAndMakeVisible(*portaBtn_);
 
-    layerBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
+    // Authentic 1997 AN1x hardware uses a brushed silver-grey keycap for LAYER
+    layerBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPillSilver);
     layerBtn_->setTooltip("Layer / Split / Unison Mode");
     bindHardwareSwitch(layerBtn_, SwitchId::Layer);
     addAndMakeVisible(*layerBtn_);
@@ -240,18 +251,16 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     bindHardwareSwitch(arpSeqBtn_, SwitchId::ArpSeq);
     addAndMakeVisible(*arpSeqBtn_);
 
-    // Far-right Interactive 6-Position Edit Rotary Selector
+    // Far-right Interactive 6-Position Edit Rotary Selector (latching wafer switch)
     editRotary_.onSelect = [this](int pos) {
-        const auto sw = kRotarySwitches[size_t(std::clamp(pos, 0, 5))];
-        processor_.setPanelSwitch(sw, true);
-        processor_.setPanelSwitch(sw, false);
+        processor_.setEditRotaryPosition(pos);
         syncFromProcessor();
     };
     addAndMakeVisible(editRotary_);
 
     // Bottom-left authentic performance wing + 61-key synthesizer keybed
     pitchWheel_.setTooltip("Pitch Bend Wheel (spring-return to center)");
-    modWheel_.setTooltip("Modulation Wheel (MIDI CC 1 / Scene Morph)");
+    modWheel_.setTooltip("Modulation Wheel (MIDI CC 1 / Scene Morph — drag or scroll)");
     pitchWheel_.onChange = [this](float v) { processor_.setPitchBendWheel(v); };
     modWheel_.onChange   = [this](float v) { processor_.setModWheel(v); };
     ribbon_.onTouch      = [this](float x, float z, bool t) { processor_.setRibbonController(x, z, t); };
@@ -265,6 +274,8 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 }
 
 An1xPanel::~An1xPanel() {
+    masterSlider_.removeMouseListener(&knobHoverListener_);
+    for (auto& k : knobs_) k.removeMouseListener(&knobHoverListener_);
     setLookAndFeel(nullptr);
 }
 
@@ -285,6 +296,12 @@ void An1xPanel::buildMatteGrainTexture() {
                                                : juce::Colour::fromRGBA(0, 0, 0, alpha));
         }
     }
+}
+
+void An1xPanel::pulseHardwareSwitch(SwitchId sw) {
+    processor_.setPanelSwitch(sw, true);
+    processor_.setPanelSwitch(sw, false);
+    syncFromProcessor();
 }
 
 void An1xPanel::bindHardwareSwitch(std::unique_ptr<An1xButton>& btn, SwitchId sw) {
@@ -323,10 +340,11 @@ void An1xPanel::resized() {
         scaleBtns_[size_t(i)]->setBounds(1218 + i * 37, 7, 34, 24);
     }
 
-    // Zone A1: Left Vertical Column - VOLUME + SCENE 1/2
-    masterSlider_.setBounds(46, 99, 58, 58);
-    scene2Btn_->setBounds(62, 226, 36, 18);
-    scene1Btn_->setBounds(62, 272, 36, 18);
+    // Zone A1: Left Vertical Column - VOLUME + SCENE 2 / CTRL / SCENE 1
+    masterSlider_.setBounds(46, 98, 58, 58);
+    scene2Btn_->setBounds(58, 222, 34, 18);
+    sceneCtrlBtn_->setBounds(66, 248, 36, 15);
+    scene1Btn_->setBounds(58, 271, 34, 18);
 
     // Zone A2: 2x4 Control Matrix Knobs on 4-Color Banded Cards (104 x 128 each)
     const int cardStartX = 122;
@@ -343,36 +361,38 @@ void An1xPanel::resized() {
     }
 
     // Zone B: Unified Matte-Black Bezel flush with top/bottom of Knob Cards (y = 72..334)
-    const int tileX = 574, tileY = 98, tileW = 71, tileH = 49, tileGx = 6, tileGy = 10;
+    const int tileX = 572, tileY = 97, tileW = 66, tileH = 40, tileGx = 6, tileGy = 6;
     for (int i = 0; i < 8; ++i) {
         const int r = i / 2;
         const int c = i % 2;
         groupBtns_[size_t(i)]->setBounds(tileX + c * (tileW + tileGx), tileY + r * (tileH + tileGy), tileW, tileH);
     }
-    lcdView_.setBounds(732, 98, 172, 226);
+    // Authentic wide-landscape sage-green AN1x LCD balanced beside 4x2 group tiles + full-width MDSP bar below
+    lcdView_.setBounds(718, 110, 188, 148);
+    mdspStripRect_ = { 572.0f, 284.0f, 334.0f, 40.0f };
 
     // Zone C: Center-Right Program Change 4x3 Keypad + 2x2 Performance Keys
-    const int kpX = 926, kpY = 106, kpW = 46, kpH = 22, kpGx = 9, kpGy = 15;
+    const int kpX = 926, kpY = 103, kpW = 46, kpH = 22, kpGx = 9, kpGy = 13;
     for (int i = 0; i < 12; ++i) {
         const int r = i / 3;
         const int c = i % 3;
         keypadBtns_[size_t(i)]->setBounds(kpX + c * (kpW + kpGx), kpY + r * (kpH + kpGy), kpW, kpH);
     }
 
-    portaBtn_->setBounds(926, 271, 72, 20);
-    layerBtn_->setBounds(1010, 271, 72, 20);
-    storeBtn_->setBounds(926, 307, 72, 20);
-    arpSeqBtn_->setBounds(1010, 307, 72, 20);
+    portaBtn_->setBounds(926, 268, 72, 20);
+    layerBtn_->setBounds(1010, 268, 72, 20);
+    storeBtn_->setBounds(926, 306, 72, 20);
+    arpSeqBtn_->setBounds(1010, 306, 72, 20);
 
-    // Zone D: Far-Right 6-Position Edit Rotary Selector + Signal Flow Schematic
-    editRotary_.setBounds(1098, 108, 214, 98);
-    schematicRect_ = { 1096.0f, 214.0f, 216.0f, 122.0f };
+    // Zone D: Far-Right 6-Position Edit Rotary Selector + Interactive Signal Flow Schematic
+    editRotary_.setBounds(1096, 106, 218, 100);
+    schematicRect_ = { 1096.0f, 214.0f, 218.0f, 122.0f };
 
-    // Bottom Deck: Authentic Left Cheek Bay (Ribbon + Symmetrically Centered Pitch/Mod Wheels) + 61-Key Keyboard
-    ribbon_.setBounds(34, 382, 140, 44);
-    pitchWheel_.setBounds(40, 434, 60, 152);
-    modWheel_.setBounds(104, 434, 68, 152);
-    keyboard_.setBounds(194, 376, kWidth - 218, 214);
+    // Bottom Deck: Authentic Left Cheek Bay (Beveled Ribbon + Symmetric Pitch/Mod Wheels) + 61-Key Keyboard
+    ribbon_.setBounds(28, 378, 150, 44);
+    pitchWheel_.setBounds(35, 430, 64, 152);
+    modWheel_.setBounds(107, 430, 64, 152);
+    keyboard_.setBounds(194, 376, kWidth - 220, 214);
 }
 
 std::vector<juce::Rectangle<int>> An1xPanel::getInteractiveChildBounds() const {
@@ -382,7 +402,7 @@ std::vector<juce::Rectangle<int>> An1xPanel::getInteractiveChildBounds() const {
     push(*loadRomBtn_); push(*factoryBtn_); push(*diagBtn_);
     push(*chordBtn_); push(*fxToggleBtn_); push(*panicBtn_);
     for (const auto& s : scaleBtns_) push(*s);
-    push(masterSlider_); push(*scene1Btn_); push(*scene2Btn_);
+    push(masterSlider_); push(*scene1Btn_); push(*scene2Btn_); push(*sceneCtrlBtn_);
     for (const auto& k : knobs_) push(k);
     for (const auto& b : groupBtns_) push(*b);
     push(lcdView_);
@@ -401,9 +421,35 @@ int An1xPanel::getActiveKnobGroupIndex() const {
     return 5; // Default VCF when loaded
 }
 
+bool An1xPanel::snapshotDiffersForPaint(const OpenAN1xProcessor::UiSnapshot& a,
+                                        const OpenAN1xProcessor::UiSnapshot& b) const {
+    if (a.romLoaded != b.romLoaded || a.dualVop3 != b.dualVop3 || a.displayOn != b.displayOn ||
+        a.currentVoice != b.currentVoice || a.currentVoiceName != b.currentVoiceName ||
+        a.lcdText != b.lcdText || a.statusToast != b.statusToast ||
+        a.ledScene1 != b.ledScene1 || a.ledScene2 != b.ledScene2 ||
+        a.ledKnobGroup != b.ledKnobGroup || a.editRotaryPos != b.editRotaryPos ||
+        a.variType != b.variType || a.variWet != b.variWet ||
+        a.delayLvl != b.delayLvl || a.revLvl != b.revLvl) {
+        return true;
+    }
+    if (std::fabs(a.peakL - b.peakL) > 1e-3f || std::fabs(a.peakR - b.peakR) > 1e-3f) return true;
+    for (size_t i = 0; i < a.voiceLevels.size(); ++i) {
+        if (std::fabs(a.voiceLevels[i] - b.voiceLevels[i]) > 2e-3f) return true;
+    }
+    for (size_t i = 0; i < a.scope.size(); i += 4) {
+        if (std::fabs(a.scope[i] - b.scope[i]) > 2e-3f) return true;
+    }
+    return false;
+}
+
 void An1xPanel::syncFromProcessor() {
     if (previewOverride_) return;
-    snap_ = processor_.getUiSnapshot();
+    const auto nextSnap = processor_.getUiSnapshot();
+    const bool nextFx = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+    const bool panelChanged = !hasSyncedOnce_ || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
+    snap_ = nextSnap;
+    fxActive_ = nextFx;
+    hasSyncedOnce_ = true;
 
     AN1xLcdView::State ls;
     ls.text           = snap_.lcdText;
@@ -413,14 +459,10 @@ void An1xPanel::syncFromProcessor() {
     ls.scene1         = snap_.ledScene1;
     ls.scene2         = snap_.ledScene2;
     ls.dualVop3       = snap_.dualVop3;
-    ls.fxActive       = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
+    ls.fxActive       = fxActive_;
     ls.voiceNum       = snap_.currentVoice;
     ls.activeKnobNorm = float(knobs_[size_t(std::clamp(lastMovedKnob_, 0, 7))].getValue());
     ls.toast          = snap_.statusToast;
-    ls.variType       = snap_.variType;
-    ls.variWet        = snap_.variWet;
-    ls.delayLvl       = snap_.delayLvl;
-    ls.revLvl         = snap_.revLvl;
     lcdView_.setState(ls);
 
     for (int i = 0; i < 8; ++i) {
@@ -428,15 +470,19 @@ void An1xPanel::syncFromProcessor() {
         groupBtns_[size_t(i)]->setLedLit(snap_.ledKnobGroup[size_t(ledIdx)]);
     }
 
-    fxToggleBtn_->setLabel(ls.fxActive ? "FX ON" : "FX OFF");
-    fxToggleBtn_->setActive(ls.fxActive);
-    repaint();
+    loadRomBtn_->setPromptHighlight(!snap_.romLoaded);
+    sceneCtrlBtn_->setActive(snap_.romLoaded && snap_.ledScene1 && snap_.ledScene2);
+    editRotary_.setSelectedIndex(snap_.editRotaryPos, false);
+    fxToggleBtn_->setLabel(fxActive_ ? "FX ON" : "FX OFF");
+    fxToggleBtn_->setActive(fxActive_);
+    if (panelChanged) repaint();
 }
 
 void An1xPanel::applyPreviewSnapshot(const OpenAN1xProcessor::UiSnapshot& snap,
                                      const std::array<float, 8>& knobValues) {
     previewOverride_ = true;
     snap_ = snap;
+    fxActive_ = true;
     for (int i = 0; i < 8; ++i) {
         knobs_[size_t(i)].setValue(knobValues[size_t(i)], juce::dontSendNotification);
     }
@@ -454,29 +500,92 @@ void An1xPanel::applyPreviewSnapshot(const OpenAN1xProcessor::UiSnapshot& snap,
     ls.voiceNum       = snap_.currentVoice;
     ls.activeKnobNorm = knobValues[5];
     ls.toast          = snap_.statusToast;
-    ls.variType       = snap_.variType;
-    ls.variWet        = snap_.variWet;
-    ls.delayLvl       = snap_.delayLvl;
-    ls.revLvl         = snap_.revLvl;
     lcdView_.setState(ls);
 
     for (int i = 0; i < 8; ++i) {
         const int ledIdx = kGroupTiles[size_t(i)].ledIndex;
         groupBtns_[size_t(i)]->setLedLit(snap_.ledKnobGroup[size_t(ledIdx)]);
     }
+    loadRomBtn_->setPromptHighlight(!snap_.romLoaded);
+    sceneCtrlBtn_->setActive(snap_.romLoaded && snap_.ledScene1 && snap_.ledScene2);
     fxToggleBtn_->setLabel("FX ON");
     fxToggleBtn_->setActive(true);
     repaint();
 }
 
+int An1xPanel::hitTestSchematicStage(juce::Point<float> p) const {
+    if (!schematicRect_.contains(p)) return -1;
+    const auto r = schematicRect_;
+    const auto ctrlZone = juce::Rectangle<float>(r.getX(), r.getY(), r.getWidth(), 34.0f);
+    if (ctrlZone.contains(p)) return 0; // CTRL / PEG / LFO
+
+    const float boxY = r.getY() + 38.0f;
+    const float boxH = 66.0f;
+    if (juce::Rectangle<float>(r.getX(),          boxY, 52.0f, boxH).contains(p)) return 1; // VCO
+    if (juce::Rectangle<float>(r.getX() + 57.0f,  boxY, 55.0f, boxH).contains(p)) return 2; // MIX/VCF
+    if (juce::Rectangle<float>(r.getX() + 117.0f, boxY, 44.0f, boxH).contains(p)) return 3; // VCA
+    if (juce::Rectangle<float>(r.getX() + 166.0f, boxY, 52.0f, boxH).contains(p)) return 4; // EFFECT
+    return -1;
+}
+
+void An1xPanel::mouseMove(const juce::MouseEvent& e) {
+    const bool inPreset = presetBarRect_.withTrimmedRight(52.0f).contains(e.position);
+    const bool inMdsp   = mdspStripRect_.contains(e.position);
+    const int stage     = hitTestSchematicStage(e.position);
+    const bool clickable = inPreset || inMdsp || (stage >= 0);
+    setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    if (inPreset == hoverPresetBar_ && inMdsp == hoverMdspStrip_ && stage == hoverSchematicStage_) return;
+    hoverPresetBar_ = inPreset;
+    hoverMdspStrip_ = inMdsp;
+    hoverSchematicStage_ = stage;
+    repaint();
+}
+
+void An1xPanel::mouseExit(const juce::MouseEvent&) {
+    if (!hoverPresetBar_ && !hoverMdspStrip_ && hoverSchematicStage_ < 0) return;
+    hoverPresetBar_ = false;
+    hoverMdspStrip_ = false;
+    hoverSchematicStage_ = -1;
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
 void An1xPanel::mouseDown(const juce::MouseEvent& e) {
-    const auto clickArea = presetBarRect_.withTrimmedRight(52.0f);
-    if (!clickArea.contains(e.position)) return;
-    if (snap_.romLoaded) {
-        openPatchBrowser(this);
+    if (presetBarRect_.withTrimmedRight(52.0f).contains(e.position)) {
+        if (snap_.romLoaded) { openPatchBrowser(this); return; }
+        openRomChooser();
         return;
     }
-    openRomChooser();
+    if (mdspStripRect_.contains(e.position)) {
+        if (!snap_.romLoaded) { openRomChooser(); return; }
+        if (auto* p = processor_.apvts.getParameter("fx_enabled")) {
+            p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
+            syncFromProcessor();
+        }
+        return;
+    }
+    const int stage = hitTestSchematicStage(e.position);
+    if (stage < 0) return;
+    if (stage == 4) {
+        if (auto* p = processor_.apvts.getParameter("fx_enabled")) {
+            p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
+            syncFromProcessor();
+        }
+        return;
+    }
+    const int cur = getActiveKnobGroupIndex();
+    if (stage == 0) { pulseHardwareSwitch(SwitchId::PtLfo); return; }
+    if (stage == 1) {
+        const SwitchId next = (cur == 2) ? SwitchId::Vco2
+                            : (cur == 3) ? SwitchId::SyncFm : SwitchId::Vco1;
+        pulseHardwareSwitch(next);
+        return;
+    }
+    if (stage == 2) {
+        pulseHardwareSwitch(cur == 5 ? SwitchId::MixVcf : SwitchId::Vcf);
+        return;
+    }
+    if (stage == 3) { pulseHardwareSwitch(SwitchId::Vca); }
 }
 
 void An1xPanel::openRomChooser() {
@@ -656,7 +765,8 @@ void An1xPanel::drawTopStudioBar(juce::Graphics& g) const {
     // Clickable recessed preset & ROM status bar
     g.setColour(juce::Colour(Palette::kGlassDark));
     g.fillRoundedRectangle(presetBarRect_, 4.0f);
-    g.setColour(juce::Colour(0xFF2E3848));
+    g.setColour(hoverPresetBar_ ? juce::Colour(Palette::kBandTeal).withAlpha(0.75f)
+                                : juce::Colour(0xFF2E3848));
     g.drawRoundedRectangle(presetBarRect_, 4.0f, 0.9f);
 
     drawRoundLed(g, presetBarRect_.getX() + 12.0f, presetBarRect_.getCentreY(), 3.3f,
@@ -766,12 +876,12 @@ void An1xPanel::drawMoldedBlueChassis(juce::Graphics& g) const {
     g.drawVerticalLine(189, 368.0f, 594.0f);
 
     // Recessed black keybed surround framing the 61-key keyboard
-    const auto keyWell = juce::Rectangle<float>(190.0f, 370.0f, float(kWidth - 210), 222.0f);
+    const auto keyWell = juce::Rectangle<float>(190.0f, 370.0f, float(kWidth - 212), 222.0f);
     g.setColour(juce::Colour(0xFF06090F));
     g.fillRoundedRectangle(keyWell, 3.0f);
-    // Faint dark shadow strip directly behind rear key edge
+    // Faint dark felt strip directly behind rear key edge
     g.setColour(juce::Colour(0xFF381016));
-    g.fillRect(194.0f, 373.0f, float(kWidth - 218), 3.0f);
+    g.fillRect(194.0f, 373.0f, float(kWidth - 220), 3.0f);
 
     // Molded matte-blue front chassis rail along bottom edge under keys & wheels (y = 590..610)
     {
@@ -807,12 +917,13 @@ void An1xPanel::drawKnobCard(juce::Graphics& g, int idx, juce::Rectangle<float> 
     const juce::Rectangle<float> b4(x,          y + 104.0f, w,            24.0f); // ASSIGN 1..8 (led 7)
 
     // Subtle dark backing seam behind bands
-    g.setColour(juce::Colour(0xFF1C273B));
+    g.setColour(juce::Colour(0xFF1A2438));
     g.fillRoundedRectangle(card.expanded(0.5f), 2.5f);
 
-    // Band 0: Dark charcoal SYNC/FM | PEG/LFO
-    g.setColour(juce::Colour(Palette::kBandDark));
+    // Band 0: Authentic dual-tone SYNC/FM (steel-blue left) | PEG/LFO (jet-black right)
+    g.setColour(juce::Colour(Palette::kBandSyncBlue));
     g.fillRect(b0L);
+    g.setColour(juce::Colour(Palette::kBandDark));
     g.fillRect(b0R);
 
     // Band 1: Medium steel-blue VCO1 | VCO2
@@ -830,55 +941,63 @@ void An1xPanel::drawKnobCard(juce::Graphics& g, int idx, juce::Rectangle<float> 
     g.fillRect(b3R);
     g.fillRect(b4);
 
-    // Highlight active parameter group cell with a crisp subtle frame so DAW editing is effortless
-    auto drawActiveCell = [&](juce::Rectangle<float> r, juce::Colour fillCol, juce::Colour frameCol) {
+    // Clean outer-edge active-group highlight (avoids harsh vertical lines slicing behind knob)
+    auto drawActiveCell = [&](juce::Rectangle<float> r, juce::Colour fillCol, juce::Colour accentCol,
+                              bool leftEdge, bool rightEdge, bool bottomEdge) {
         g.setColour(fillCol);
         g.fillRect(r);
-        g.setColour(frameCol);
-        g.drawRect(r.reduced(0.5f), 1.35f);
+        g.setColour(accentCol);
+        if (leftEdge)   g.fillRect(r.getX(), r.getY(), 2.4f, r.getHeight());
+        if (rightEdge)  g.fillRect(r.getRight() - 2.4f, r.getY(), 2.4f, r.getHeight());
+        if (bottomEdge) g.fillRect(r.getX(), r.getBottom() - 2.4f, r.getWidth(), 2.4f);
     };
-    if (activeGroup == 1) drawActiveCell(b0L, juce::Colours::white.withAlpha(0.10f), juce::Colours::white.withAlpha(0.88f));
-    if (activeGroup == 0) drawActiveCell(b0R, juce::Colours::white.withAlpha(0.10f), juce::Colours::white.withAlpha(0.88f));
-    if (activeGroup == 2) drawActiveCell(b1.withWidth(halfW), juce::Colours::white.withAlpha(0.10f), juce::Colours::white.withAlpha(0.88f));
-    if (activeGroup == 3) drawActiveCell(b1.withLeft(x + halfW), juce::Colours::white.withAlpha(0.10f), juce::Colours::white.withAlpha(0.88f));
-    if (activeGroup == 5) drawActiveCell(b2.withWidth(halfW), juce::Colours::white.withAlpha(0.20f), juce::Colours::white.withAlpha(0.92f));
-    if (activeGroup == 4) drawActiveCell(b2.withLeft(x + halfW), juce::Colours::white.withAlpha(0.20f), juce::Colours::white.withAlpha(0.92f));
-    if (activeGroup == 6) drawActiveCell(b3L, juce::Colours::white.withAlpha(0.22f), juce::Colour(0xFF102030));
-    if (activeGroup == 7) drawActiveCell(b4, juce::Colours::white.withAlpha(0.16f), juce::Colour(0xFF281D08));
+    if (activeGroup == 1) drawActiveCell(b0L, juce::Colours::white.withAlpha(0.11f), juce::Colours::white.withAlpha(0.92f), true, false, false);
+    if (activeGroup == 0) drawActiveCell(b0R, juce::Colours::white.withAlpha(0.12f), juce::Colours::white.withAlpha(0.92f), false, true, false);
+    if (activeGroup == 2) drawActiveCell(b1.withWidth(halfW), juce::Colours::white.withAlpha(0.11f), juce::Colours::white.withAlpha(0.92f), true, false, false);
+    if (activeGroup == 3) drawActiveCell(b1.withLeft(x + halfW), juce::Colours::white.withAlpha(0.11f), juce::Colours::white.withAlpha(0.92f), false, true, false);
+    if (activeGroup == 5) drawActiveCell(b2.withWidth(halfW), juce::Colours::white.withAlpha(0.18f), juce::Colours::white.withAlpha(0.95f), true, false, false);
+    if (activeGroup == 4) drawActiveCell(b2.withLeft(x + halfW), juce::Colours::white.withAlpha(0.18f), juce::Colours::white.withAlpha(0.95f), false, true, false);
+    if (activeGroup == 6) drawActiveCell(b3L, juce::Colours::white.withAlpha(0.24f), juce::Colour(0xFF102030), true, false, false);
+    if (activeGroup == 7) drawActiveCell(b4, juce::Colours::white.withAlpha(0.16f), juce::Colour(0xFF281D08), false, false, true);
+
+    // Subtle dark circular seating shadow right under the knob base so knob grounds cleanly over bands
+    const auto kb = knobs_[size_t(idx)].getBounds().toFloat();
+    g.setColour(juce::Colours::black.withAlpha(0.26f));
+    g.fillEllipse(kb.getCentreX() - 18.5f, kb.getCentreY() - 18.5f, 37.0f, 37.0f);
 
     // Crisp silkscreen parameter labels in left & right lanes clear of the 42px knob center
     auto drawSideLabel = [&](juce::Rectangle<float> area, const char* text, juce::Colour col,
                              juce::Justification just, float fontSize) {
         g.setColour(col);
         g.setFont(fontCondensed(fontSize));
-        g.drawFittedText(text, area.toNearestInt(), just, 2, 0.85f);
+        g.drawFittedText(text, area.toNearestInt(), just, 2, 0.80f);
     };
 
     const juce::Colour whiteInk = juce::Colour(Palette::kSilkWhite);
     const juce::Colour darkInk  = juce::Colour(Palette::kSilkDark);
 
     // Band 0 (above knob — full left & right width)
-    drawSideLabel(b0L.reduced(2.0f, 1.0f), leg.syncFm, whiteInk.withAlpha(activeGroup == 1 ? 1.0f : 0.88f),
-                  juce::Justification::centredLeft, 9.0f);
-    drawSideLabel(b0R.reduced(2.0f, 1.0f), leg.pegLfo, whiteInk.withAlpha(activeGroup == 0 ? 1.0f : 0.88f),
-                  juce::Justification::centredRight, 9.0f);
+    drawSideLabel(b0L.reduced(3.0f, 1.0f), leg.syncFm, whiteInk.withAlpha(activeGroup == 1 ? 1.0f : 0.90f),
+                  juce::Justification::centredLeft, 8.6f);
+    drawSideLabel(b0R.reduced(3.0f, 1.0f), leg.pegLfo, whiteInk.withAlpha(activeGroup == 0 ? 1.0f : 0.90f),
+                  juce::Justification::centredRight, 8.6f);
 
     // Band 1 & Band 2 flank the 42px knob (30px crisp side column on each side!)
     const float flankW = 30.0f;
-    drawSideLabel({ x + 2.0f, b1.getY() + 1.0f, flankW, b1.getHeight() - 2.0f },
-                  leg.vco1, whiteInk.withAlpha(activeGroup == 2 ? 1.0f : 0.90f),
-                  juce::Justification::centredLeft, 8.6f);
-    drawSideLabel({ x + w - flankW - 2.0f, b1.getY() + 1.0f, flankW, b1.getHeight() - 2.0f },
-                  leg.vco2, whiteInk.withAlpha(activeGroup == 3 ? 1.0f : 0.90f),
-                  juce::Justification::centredRight, 8.6f);
+    drawSideLabel({ x + 3.0f, b1.getY() + 1.0f, flankW, b1.getHeight() - 2.0f },
+                  leg.vco1, whiteInk.withAlpha(activeGroup == 2 ? 1.0f : 0.92f),
+                  juce::Justification::centredLeft, 8.3f);
+    drawSideLabel({ x + w - flankW - 3.0f, b1.getY() + 1.0f, flankW, b1.getHeight() - 2.0f },
+                  leg.vco2, whiteInk.withAlpha(activeGroup == 3 ? 1.0f : 0.92f),
+                  juce::Justification::centredRight, 8.3f);
 
-    drawSideLabel({ x + 2.0f, b2.getY() + 1.0f, flankW, b2.getHeight() - 2.0f },
-                  leg.vcf, darkInk, juce::Justification::centredLeft, 8.6f);
-    drawSideLabel({ x + w - flankW - 2.0f, b2.getY() + 1.0f, flankW, b2.getHeight() - 2.0f },
-                  leg.mixVcf, darkInk, juce::Justification::centredRight, 8.6f);
+    drawSideLabel({ x + 3.0f, b2.getY() + 1.0f, flankW, b2.getHeight() - 2.0f },
+                  leg.vcf, darkInk, juce::Justification::centredLeft, 8.3f);
+    drawSideLabel({ x + w - flankW - 3.0f, b2.getY() + 1.0f, flankW, b2.getHeight() - 2.0f },
+                  leg.mixVcf, darkInk, juce::Justification::centredRight, 8.3f);
 
     // Band 3 left (VCA white bar)
-    drawSideLabel(b3L.reduced(3.0f, 1.0f), leg.vca, darkInk, juce::Justification::centredLeft, 9.2f);
+    drawSideLabel(b3L.reduced(3.5f, 1.0f), leg.vca, darkInk, juce::Justification::centredLeft, 9.0f);
 
     // Band 4 bottom gold strip: show ASSIGN 1..8 normally, or live 0..127 value while dragging/hovering knob!
     if (knobs_[size_t(idx)].isMouseOverOrDragging()) {
@@ -929,17 +1048,16 @@ void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const 
     g.drawRoundedRectangle(sceneBox, 3.0f, 0.9f);
 
     // Physical glowing crimson-red round LEDs to the left of Scene 2 (top) & Scene 1 (bottom)
-    drawRoundLed(g, 50.0f, 235.0f, 4.0f, juce::Colour(Palette::kLedRed), snap_.ledScene2, 1.0f);
-    drawRoundLed(g, 50.0f, 281.0f, 4.0f, juce::Colour(Palette::kLedRed), snap_.ledScene1, 1.0f);
+    drawRoundLed(g, 48.0f, 231.0f, 3.8f, juce::Colour(Palette::kLedRed), snap_.ledScene2, 1.0f);
+    drawRoundLed(g, 48.0f, 280.0f, 3.8f, juce::Colour(Palette::kLedRed), snap_.ledScene1, 1.0f);
 
-    // Authentic right-hand CTRL bracket linking Scene 2 and Scene 1
-    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.65f));
-    g.drawLine(101.0f, 235.0f, 105.0f, 235.0f, 1.0f);
-    g.drawLine(105.0f, 235.0f, 105.0f, 249.0f, 1.0f);
-    g.drawLine(105.0f, 267.0f, 105.0f, 281.0f, 1.0f);
-    g.drawLine(101.0f, 281.0f, 105.0f, 281.0f, 1.0f);
-    g.setFont(fontCondensed(8.5f));
-    g.drawText("CTRL", 92, 251, 20, 14, juce::Justification::centred);
+    // Authentic right-hand CTRL bracket connecting Scene 2 and Scene 1 into the clickable CTRL button
+    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.58f));
+    g.drawLine(94.0f, 231.0f, 106.0f, 231.0f, 1.0f);
+    g.drawLine(106.0f, 231.0f, 106.0f, 255.0f, 1.0f);
+    g.drawLine(106.0f, 255.0f, 102.0f, 255.0f, 1.0f);
+    g.drawLine(106.0f, 255.0f, 106.0f, 280.0f, 1.0f);
+    g.drawLine(94.0f, 280.0f, 106.0f, 280.0f, 1.0f);
 
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
     g.setFont(fontCondensed(10.5f));
@@ -956,9 +1074,66 @@ void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const 
 // Zone B: Unified Matte-Black Bezel (Knob Parameter Group + LCD + MDSP FX)
 // -----------------------------------------------------------------------------
 
+void An1xPanel::drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) const {
+    g.setColour(juce::Colour(Palette::kGlassDark));
+    g.fillRoundedRectangle(strip, 3.5f);
+    g.setColour(hoverMdspStrip_ ? juce::Colour(Palette::kBandTeal).withAlpha(0.75f)
+                                : juce::Colour(0xFF263141));
+    g.drawRoundedRectangle(strip, 3.5f, 0.9f);
+
+    const auto inner = strip.reduced(9.0f, 5.0f);
+    const auto topRow = inner.withHeight(15.0f);
+    const auto botRow = inner.withTrimmedTop(16.0f);
+
+    const bool fxLive = snap_.romLoaded && fxActive_;
+    drawRoundLed(g, topRow.getX() + 4.0f, topRow.getCentreY(), 2.8f,
+                 juce::Colour(Palette::kLedGreen), fxLive, 0.95f);
+
+    const int wetPct = int(std::lround(float(snap_.variWet) * 100.0f / 127.0f));
+    const juce::String variText = !snap_.romLoaded
+        ? juce::String("YSS233 MDSP STANDBY")
+        : (fxActive_
+            ? (juce::String(AN1xLcdView::getVariationFxName(snap_.variType)) + "  " + juce::String(wetPct) + "%")
+            : juce::String("MDSP BYPASS"));
+    g.setColour(fxLive ? juce::Colour(Palette::kLcdCtr) : juce::Colour(Palette::kSilkMuted));
+    g.setFont(fontSemiCondensed(10.6f));
+    g.drawFittedText(variText, topRow.withTrimmedLeft(13.0f).withTrimmedRight(115.0f).toNearestInt(),
+                     juce::Justification::centredLeft, 1);
+
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.76f));
+    g.setFont(fontCondensed(8.8f));
+    g.drawFittedText(hoverMdspStrip_ ? (fxActive_ ? "CLICK TO BYPASS" : "CLICK TO ENABLE") : "YSS233 MDSP  |  44.1 kHz",
+                     topRow.toNearestInt(), juce::Justification::centredRight, 1);
+
+    // Bottom row: Delay & Reverb send readouts with compact hardware level meters
+    auto drawSendMeter = [&](float sx, const char* lbl, uint8_t val) {
+        g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.84f));
+        g.setFont(fontCondensed(8.8f));
+        g.drawText(lbl, int(sx), int(botRow.getY()), 24, int(botRow.getHeight()), juce::Justification::centredLeft);
+
+        const float bx = sx + 25.0f;
+        const float bw = 72.0f;
+        const float by = botRow.getCentreY() - 2.5f;
+        g.setColour(juce::Colour(0xFF1A2433));
+        g.fillRoundedRectangle(bx, by, bw, 5.0f, 1.5f);
+        if (fxLive && val > 0) {
+            const float fillW = std::clamp(float(val) / 127.0f, 0.0f, 1.0f) * bw;
+            g.setColour(juce::Colour(Palette::kBandTeal).withAlpha(0.88f));
+            g.fillRoundedRectangle(bx, by, fillW, 5.0f, 1.5f);
+        }
+
+        g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(fxLive ? 0.88f : 0.45f));
+        g.setFont(fontCondensed(9.0f));
+        g.drawText(juce::String(int(val)), int(bx + bw + 5.0f), int(botRow.getY()), 24, int(botRow.getHeight()),
+                   juce::Justification::centredLeft);
+    };
+    drawSendMeter(botRow.getX(), "DLY", snap_.delayLvl);
+    drawSendMeter(botRow.getX() + 148.0f, "REV", snap_.revLvl);
+}
+
 void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
     // Flush top & bottom with Volume/Scene and 8 Knob Cards (y = 72..334)
-    const auto bezel = juce::Rectangle<float>(564.0f, 72.0f, 350.0f, 262.0f);
+    const auto bezel = juce::Rectangle<float>(562.0f, 72.0f, 354.0f, 262.0f);
 
     // Recessed molded chassis shadow rim around the black acrylic bezel
     g.setColour(juce::Colours::black.withAlpha(0.55f));
@@ -976,12 +1151,15 @@ void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
     // Crisp white header above the 4x2 Knob Parameter Group tiles
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.94f));
     g.setFont(fontCondensed(10.6f));
-    g.drawText("KNOB PARAMETER GROUP", 574, 79, 150, 14, juce::Justification::centredLeft);
+    g.drawText("KNOB PARAMETER GROUP", 572, 78, 150, 14, juce::Justification::centredLeft);
 
     // Subtle right header over the LCD window
     g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.62f));
     g.setFont(fontCondensed(9.0f));
-    g.drawText("AN1x OS v1.04", 732, 79, 172, 14, juce::Justification::centredRight);
+    g.drawText("AN1x OS v1.04", 718, 78, 188, 14, juce::Justification::centredRight);
+
+    // Full-width dark-glass YSS233 MDSP multi-effects bar along bottom of unified black bezel
+    drawMdspStrip(g, mdspStripRect_);
 }
 
 // -----------------------------------------------------------------------------
@@ -989,41 +1167,46 @@ void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
 // -----------------------------------------------------------------------------
 
 void An1xPanel::drawKeypadAndPerfLegends(juce::Graphics& g) const {
-    // Crisp bold wide YAMAHA wordmark above Program Change keypad (matching real AN1x placement)
-    g.setColour(juce::Colour(Palette::kSilkWhite));
-    g.setFont(fontSemiCondensed(23.0f).withExtraKerningFactor(0.08f));
-    g.drawText("YAMAHA", 924, 52, 160, 26, juce::Justification::centred);
+    // Crisp bold wide geometric YAMAHA wordmark above Program Change keypad
+    {
+        g.saveState();
+        g.addTransform(juce::AffineTransform::scale(1.12f, 1.0f, 1004.0f, 64.0f));
+        g.setColour(juce::Colour(Palette::kSilkWhite));
+        g.setFont(fontSemiCondensed(22.5f).withExtraKerningFactor(0.06f));
+        g.drawText("YAMAHA", 924, 51, 160, 26, juce::Justification::centred);
+        g.restoreState();
+    }
 
     // Warm champagne-gold PROGRAM CHANGE sub-header
     g.setColour(juce::Colour(Palette::kLogoGoldHi));
-    g.setFont(fontCondensed(10.2f));
-    g.drawText("PROGRAM CHANGE", 924, 79, 160, 14, juce::Justification::centred);
+    g.setFont(fontCondensed(10.0f));
+    g.drawText("PROGRAM CHANGE", 924, 77, 160, 13, juce::Justification::centred);
 
     // Keypad top alpha legends & bottom NO / YES/ENTER gold labels
     for (int i = 0; i < 12; ++i) {
         const auto b = keypadBtns_[size_t(i)]->getBounds().toFloat();
         const auto& spec = kKeypadSpecs[size_t(i)];
         if (spec.topLegend[0] != '\0') {
-            g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.82f));
-            g.setFont(fontCondensed(8.2f));
-            g.drawText(spec.topLegend, int(b.getX() - 4.0f), int(b.getY() - 12.0f),
-                       int(b.getWidth() + 8.0f), 11, juce::Justification::centred);
+            g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.84f));
+            g.setFont(fontCondensed(8.0f));
+            g.drawText(spec.topLegend, int(b.getX() - 4.0f), int(b.getY() - 11.5f),
+                       int(b.getWidth() + 8.0f), 10, juce::Justification::centred);
         }
         if (spec.botLegend[0] != '\0') {
             g.setColour(juce::Colour(Palette::kLogoGoldHi));
-            g.setFont(fontCondensed(8.4f));
-            g.drawText(spec.botLegend, int(b.getX() - 6.0f), int(b.getBottom() + 2.0f),
+            g.setFont(fontCondensed(8.3f));
+            g.drawText(spec.botLegend, int(b.getX() - 6.0f), int(b.getBottom() + 2.5f),
                        int(b.getWidth() + 12.0f), 11, juce::Justification::centred);
         }
     }
 
-    // Subtle etched EDIT rule cleanly clear of NO / YES/ENTER legends above
+    // Subtle etched EDIT rule with generous breathing room below NO / YES/ENTER
     g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.32f));
-    g.drawHorizontalLine(263, 926.0f, 984.0f);
-    g.drawHorizontalLine(263, 1024.0f, 1082.0f);
+    g.drawHorizontalLine(257, 926.0f, 984.0f);
+    g.drawHorizontalLine(257, 1024.0f, 1082.0f);
     g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.75f));
     g.setFont(fontCondensed(7.8f));
-    g.drawText("EDIT", 984, 257, 40, 11, juce::Justification::centred);
+    g.drawText("EDIT", 984, 251, 40, 11, juce::Justification::centred);
 
     // Performance button silkscreen legends directly beneath each key
     auto drawPerfLbl = [&](const An1xButton& btn, const char* lbl) {
@@ -1047,103 +1230,108 @@ void An1xPanel::drawAn1xGoldEmblem(juce::Graphics& g) const {
     // Left two-line designation matching zoom_logo.png
     g.setColour(juce::Colour(Palette::kLogoGoldHi));
     g.setFont(fontCondensed(9.2f));
-    g.drawText("CONTROL SYNTHESIZER", 1086, 68, 112, 12, juce::Justification::centredRight);
+    g.drawText("CONTROL SYNTHESIZER", 1084, 67, 112, 12, juce::Justification::centredRight);
 
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.94f));
     g.setFont(fontCondensed(8.2f));
-    g.drawText("ANALOG PHYSICAL MODELING", 1086, 80, 112, 11, juce::Justification::centredRight);
+    g.drawText("ANALOG PHYSICAL MODELING", 1084, 79, 112, 11, juce::Justification::centredRight);
 
-    // Custom vector AN1x logo: slanted hollow-outlined A & N, solid metallic champagne-gold 1 & x
-    const float ox = 1203.0f;
-    const float oy = 61.0f;
+    // Custom vector AN1x logo: bold hollow-outlined A & N balanced with solid metallic gold 1 & x
+    const float ox = 1201.0f;
+    const float oy = 60.0f;
     const float h  = 30.0f;
 
     juce::ColourGradient goldGrad(juce::Colour(Palette::kLogoGoldHi), ox, oy,
                                   juce::Colour(Palette::kLogoGoldLo), ox, oy + h, false);
-    goldGrad.addColour(0.45, juce::Colour(0xFFF2E0B2));
+    goldGrad.addColour(0.45, juce::Colour(0xFFF4E4BA));
 
-    // Hollow slanted geometric 'A'
+    // Wide slanted geometric 'A'
     juce::Path letterA;
     letterA.startNewSubPath(ox + 0.0f,  oy + h);
-    letterA.lineTo(ox + 14.0f, oy);
-    letterA.lineTo(ox + 20.5f, oy);
-    letterA.lineTo(ox + 31.0f, oy + h);
-    letterA.lineTo(ox + 24.8f, oy + h);
-    letterA.lineTo(ox + 21.8f, oy + h * 0.76f);
-    letterA.lineTo(ox + 9.2f,  oy + h * 0.76f);
-    letterA.lineTo(ox + 5.8f,  oy + h);
+    letterA.lineTo(ox + 13.5f, oy);
+    letterA.lineTo(ox + 21.5f, oy);
+    letterA.lineTo(ox + 33.0f, oy + h);
+    letterA.lineTo(ox + 25.8f, oy + h);
+    letterA.lineTo(ox + 22.8f, oy + h * 0.77f);
+    letterA.lineTo(ox + 9.4f,  oy + h * 0.77f);
+    letterA.lineTo(ox + 6.2f,  oy + h);
     letterA.closeSubPath();
-    letterA.startNewSubPath(ox + 16.8f, oy + 7.4f);
-    letterA.lineTo(ox + 11.8f, oy + h * 0.58f);
-    letterA.lineTo(ox + 20.2f, oy + h * 0.58f);
+    letterA.startNewSubPath(ox + 17.0f, oy + 7.2f);
+    letterA.lineTo(ox + 12.2f, oy + h * 0.56f);
+    letterA.lineTo(ox + 20.8f, oy + h * 0.56f);
     letterA.closeSubPath();
 
-    // Hollow wide slanted geometric 'N'
-    const float nx = ox + 34.5f;
+    // Wide slanted geometric 'N'
+    const float nx = ox + 36.5f;
     juce::Path letterN;
     letterN.startNewSubPath(nx + 0.0f,  oy + h);
-    letterN.lineTo(nx + 5.0f,  oy);
-    letterN.lineTo(nx + 11.8f, oy);
-    letterN.lineTo(nx + 24.5f, oy + h - 8.5f);
-    letterN.lineTo(nx + 28.0f, oy);
-    letterN.lineTo(nx + 33.8f, oy);
-    letterN.lineTo(nx + 28.8f, oy + h);
-    letterN.lineTo(nx + 22.0f, oy + h);
-    letterN.lineTo(nx + 9.2f,  oy + 8.8f);
-    letterN.lineTo(nx + 5.6f,  oy + h);
+    letterN.lineTo(nx + 4.8f,  oy);
+    letterN.lineTo(nx + 12.2f, oy);
+    letterN.lineTo(nx + 24.8f, oy + h - 8.2f);
+    letterN.lineTo(nx + 28.4f, oy);
+    letterN.lineTo(nx + 34.6f, oy);
+    letterN.lineTo(nx + 29.8f, oy + h);
+    letterN.lineTo(nx + 22.4f, oy + h);
+    letterN.lineTo(nx + 9.8f,  oy + 8.6f);
+    letterN.lineTo(nx + 6.0f,  oy + h);
     letterN.closeSubPath();
 
-    // Solid bold slightly slanted '1' with crisp clearance before 'x'
-    const float ix = ox + 71.5f;
+    // Solid bold slightly slanted '1'
+    const float ix = ox + 74.5f;
     juce::Path digit1;
     digit1.startNewSubPath(ix + 0.5f,  oy + 5.2f);
-    digit1.lineTo(ix + 7.2f,  oy);
-    digit1.lineTo(ix + 12.2f, oy);
-    digit1.lineTo(ix + 8.6f,  oy + h);
+    digit1.lineTo(ix + 7.4f,  oy);
+    digit1.lineTo(ix + 12.8f, oy);
+    digit1.lineTo(ix + 9.0f,  oy + h);
     digit1.lineTo(ix + 2.8f,  oy + h);
-    digit1.lineTo(ix + 5.8f,  oy + 6.6f);
+    digit1.lineTo(ix + 6.0f,  oy + 6.6f);
     digit1.lineTo(ix + 0.5f,  oy + 9.2f);
     digit1.closeSubPath();
 
     // Solid bold lowercase wide slanted 'x'
-    const float xx = ox + 86.0f;
+    const float xx = ox + 89.5f;
     const float xy = oy + 9.5f;
     const float xh = h - 9.5f;
     juce::Path letterX;
     letterX.startNewSubPath(xx + 1.2f,  xy);
-    letterX.lineTo(xx + 6.8f,  xy);
-    letterX.lineTo(xx + 11.2f, xy + xh * 0.36f);
-    letterX.lineTo(xx + 17.5f, xy);
-    letterX.lineTo(xx + 22.6f, xy);
-    letterX.lineTo(xx + 14.0f, xy + xh * 0.50f);
-    letterX.lineTo(xx + 20.4f, xy + xh);
-    letterX.lineTo(xx + 14.6f, xy + xh);
-    letterX.lineTo(xx + 10.4f, xy + xh * 0.64f);
+    letterX.lineTo(xx + 7.0f,  xy);
+    letterX.lineTo(xx + 11.4f, xy + xh * 0.36f);
+    letterX.lineTo(xx + 17.8f, xy);
+    letterX.lineTo(xx + 23.0f, xy);
+    letterX.lineTo(xx + 14.2f, xy + xh * 0.50f);
+    letterX.lineTo(xx + 20.6f, xy + xh);
+    letterX.lineTo(xx + 14.8f, xy + xh);
+    letterX.lineTo(xx + 10.6f, xy + xh * 0.64f);
     letterX.lineTo(xx + 4.0f,  xy + xh);
     letterX.lineTo(xx - 1.0f,  xy + xh);
-    letterX.lineTo(xx + 7.4f,  xy + xh * 0.50f);
+    letterX.lineTo(xx + 7.6f,  xy + xh * 0.50f);
     letterX.closeSubPath();
 
-    g.setColour(juce::Colours::black.withAlpha(0.42f));
-    g.strokePath(letterA, juce::PathStrokeType(1.65f), juce::AffineTransform::translation(0.8f, 1.2f));
-    g.strokePath(letterN, juce::PathStrokeType(1.65f), juce::AffineTransform::translation(0.8f, 1.2f));
-    g.fillPath(digit1, juce::AffineTransform::translation(0.8f, 1.2f));
-    g.fillPath(letterX, juce::AffineTransform::translation(0.8f, 1.2f));
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.strokePath(letterA, juce::PathStrokeType(2.25f), juce::AffineTransform::translation(0.9f, 1.3f));
+    g.strokePath(letterN, juce::PathStrokeType(2.25f), juce::AffineTransform::translation(0.9f, 1.3f));
+    g.fillPath(digit1, juce::AffineTransform::translation(0.9f, 1.3f));
+    g.fillPath(letterX, juce::AffineTransform::translation(0.9f, 1.3f));
+
+    // Subtle interior gold luster inside hollow A & N so visual weight matches solid 1x
+    g.setColour(juce::Colour(Palette::kLogoGoldHi).withAlpha(0.14f));
+    g.fillPath(letterA);
+    g.fillPath(letterN);
 
     g.setGradientFill(goldGrad);
-    g.strokePath(letterA, juce::PathStrokeType(1.55f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
-    g.strokePath(letterN, juce::PathStrokeType(1.55f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+    g.strokePath(letterA, juce::PathStrokeType(2.15f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
+    g.strokePath(letterN, juce::PathStrokeType(2.15f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt));
     g.fillPath(digit1);
     g.fillPath(letterX);
 }
 
 void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const {
-    // Authentic Yamaha AN1x schematic diagram (CTRL bus + VCO -> MIX/VCF -> VCA -> EFFECT + FEEDBACK)
+    // Interactive Yamaha AN1x schematic diagram (click stages to jump Knob Parameter Group / toggle FX)
     const bool litCtrl = (activeGroup == 0 || activeGroup == 7);
     const bool litVco  = (activeGroup == 1 || activeGroup == 2 || activeGroup == 3);
     const bool litVcf  = (activeGroup == 4 || activeGroup == 5);
     const bool litVca  = (activeGroup == 6);
-    const bool litFx   = (activeGroup == 6 || activeGroup == 7);
+    const bool litFx   = (snap_.romLoaded && fxActive_);
 
     const juce::Colour busFill = juce::Colour(0xFF5D7294);
     const juce::Colour boxFill = juce::Colour(0xFF475C7D);
@@ -1152,7 +1340,8 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
 
     // Top horizontal CTRL modulation bus bar
     const auto ctrlBar = juce::Rectangle<float>(r.getX(), r.getY() + 10.0f, r.getWidth(), 8.0f);
-    g.setColour(litCtrl ? litCol.withAlpha(0.75f) : busFill.withAlpha(0.70f));
+    const bool hovCtrl = (hoverSchematicStage_ == 0);
+    g.setColour((litCtrl || hovCtrl) ? litCol.withAlpha(hovCtrl ? 0.90f : 0.72f) : busFill.withAlpha(0.70f));
     g.fillRect(ctrlBar);
 
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.88f));
@@ -1162,9 +1351,9 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     // PEG / LFO2 / LFO1 dark modulation sub-blocks directly below CTRL bus
     const float modY = r.getY() + 21.0f;
     auto drawModTag = [&](float mx, float mw, const char* lbl) {
-        g.setColour(litCtrl ? juce::Colour(0xFF153835) : juce::Colour(0xFF162033));
+        g.setColour((litCtrl || hovCtrl) ? juce::Colour(0xFF153835) : juce::Colour(0xFF162033));
         g.fillRoundedRectangle(mx, modY, mw, 11.0f, 1.5f);
-        g.setColour(litCtrl ? litCol : juce::Colour(Palette::kSilkWhite).withAlpha(0.78f));
+        g.setColour((litCtrl || hovCtrl) ? litCol : juce::Colour(Palette::kSilkWhite).withAlpha(0.78f));
         g.setFont(fontCondensed(7.6f));
         g.drawFittedText(lbl, int(mx), int(modY), int(mw), 11, juce::Justification::centred, 1);
     };
@@ -1176,9 +1365,9 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     const float boxY = r.getY() + 38.0f;
     const float boxH = 66.0f;
     const juce::Rectangle<float> vcoBox(r.getX(),          boxY, 52.0f, boxH);
-    const juce::Rectangle<float> vcfBox(r.getX() + 57.0f,  boxY, 54.0f, boxH);
-    const juce::Rectangle<float> vcaBox(r.getX() + 116.0f, boxY, 44.0f, boxH);
-    const juce::Rectangle<float> fxBox (r.getX() + 165.0f, boxY, 51.0f, boxH);
+    const juce::Rectangle<float> vcfBox(r.getX() + 57.0f,  boxY, 55.0f, boxH);
+    const juce::Rectangle<float> vcaBox(r.getX() + 117.0f, boxY, 44.0f, boxH);
+    const juce::Rectangle<float> fxBox (r.getX() + 166.0f, boxY, 52.0f, boxH);
 
     // Vertical modulation tap stems from CTRL bus into each stage with tiny arrowheads
     g.setColour(busFill.withAlpha(0.72f));
@@ -1188,12 +1377,14 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
         g.drawLine(sx + 2.0f, boxY - 2.6f, sx, boxY, 1.0f);
     }
 
-    auto drawStageBox = [&](juce::Rectangle<float> b, const char* title, bool lit) {
-        g.setColour(lit ? litCol.withAlpha(0.24f) : boxFill.withAlpha(0.55f));
+    auto drawStageBox = [&](juce::Rectangle<float> b, const char* title, bool lit, bool hov) {
+        g.setColour(lit ? litCol.withAlpha(hov ? 0.34f : 0.24f)
+                        : (hov ? juce::Colours::white.withAlpha(0.14f) : boxFill.withAlpha(0.55f)));
         g.fillRoundedRectangle(b, 2.0f);
-        g.setColour(lit ? litCol : juce::Colour(Palette::kSilkMuted).withAlpha(0.50f));
-        g.drawRoundedRectangle(b, 2.0f, lit ? 1.25f : 0.85f);
-        g.setColour(lit ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.88f));
+        g.setColour(hov ? juce::Colours::white.withAlpha(0.92f)
+                        : (lit ? litCol : juce::Colour(Palette::kSilkMuted).withAlpha(0.50f)));
+        g.drawRoundedRectangle(b, 2.0f, (lit || hov) ? 1.25f : 0.85f);
+        g.setColour((lit || hov) ? juce::Colours::white : juce::Colour(Palette::kSilkWhite).withAlpha(0.88f));
         g.setFont(fontCondensed(8.2f));
         g.drawFittedText(title, int(b.getX()), int(b.getY() + 2.0f), int(b.getWidth()), 10,
                          juce::Justification::centred, 1);
@@ -1208,39 +1399,59 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     };
 
     // VCO stage
-    drawStageBox(vcoBox, "VCO", litVco);
+    drawStageBox(vcoBox, "VCO", litVco, hoverSchematicStage_ == 1);
     drawSubCell({ vcoBox.getX() + 4.0f, vcoBox.getY() + 15.0f, 44.0f, 14.0f }, "VCO1 SYNC");
     drawSubCell({ vcoBox.getX() + 4.0f, vcoBox.getY() + 33.0f, 44.0f, 11.0f }, "FM");
     drawSubCell({ vcoBox.getX() + 4.0f, vcoBox.getY() + 48.0f, 44.0f, 13.0f }, "VCO2");
 
-    // MIX / VCF stage
-    drawStageBox(vcfBox, "MIX/VCF", litVcf);
+    // MIX / VCF stage (with authentic AN1x low-pass filter response curve glyph!)
+    drawStageBox(vcfBox, "MIX/VCF", litVcf, hoverSchematicStage_ == 2);
     drawSubCell({ vcfBox.getX() + 4.0f,  vcfBox.getY() + 15.0f, 22.0f, 19.0f }, "RING");
     drawSubCell({ vcfBox.getX() + 4.0f,  vcfBox.getY() + 38.0f, 22.0f, 22.0f }, "NOISE");
-    drawSubCell({ vcfBox.getX() + 29.0f, vcfBox.getY() + 15.0f, 21.0f, 24.0f }, "VCF");
-    drawSubCell({ vcfBox.getX() + 29.0f, vcfBox.getY() + 43.0f, 21.0f, 17.0f }, "FEG");
+    {
+        const juce::Rectangle<float> fc(vcfBox.getX() + 29.0f, vcfBox.getY() + 15.0f, 22.0f, 24.0f);
+        g.setColour(subFill);
+        g.fillRoundedRectangle(fc, 1.5f);
+        // Classic Yamaha LPF curve silhouette cleanly clear of the VCF header text
+        juce::Path lpf;
+        lpf.startNewSubPath(fc.getX() + 3.0f, fc.getBottom() - 3.0f);
+        lpf.lineTo(fc.getX() + 3.0f, fc.getY() + 12.5f);
+        lpf.lineTo(fc.getX() + 11.0f, fc.getY() + 12.5f);
+        lpf.quadraticTo(fc.getX() + 14.0f, fc.getY() + 9.0f, fc.getX() + 15.5f, fc.getY() + 14.0f);
+        lpf.lineTo(fc.getRight() - 3.0f, fc.getBottom() - 3.0f);
+        lpf.closeSubPath();
+        g.setColour(litVcf ? litCol.withAlpha(0.78f) : juce::Colour(Palette::kSilkWhite).withAlpha(0.52f));
+        g.fillPath(lpf);
+        g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
+        g.setFont(fontCondensed(6.8f));
+        g.drawFittedText("VCF", fc.withHeight(9.0f).toNearestInt(), juce::Justification::centred, 1);
+    }
+    drawSubCell({ vcfBox.getX() + 29.0f, vcfBox.getY() + 43.0f, 22.0f, 17.0f }, "FEG");
 
-    // VCA stage (with iconic triangular amp glyph)
-    drawStageBox(vcaBox, "VCA", litVca);
+    // VCA stage (with triangular amp glyph + feedback node)
+    drawStageBox(vcaBox, "VCA", litVca, hoverSchematicStage_ == 3);
     {
         juce::Path ampTri;
-        const float tx = vcaBox.getX() + 11.0f;
-        const float ty = vcaBox.getY() + 16.0f;
+        const float tx = vcaBox.getX() + 9.0f;
+        const float ty = vcaBox.getY() + 17.0f;
         ampTri.startNewSubPath(tx, ty);
-        ampTri.lineTo(tx + 22.0f, ty + 11.0f);
-        ampTri.lineTo(tx, ty + 22.0f);
+        ampTri.lineTo(tx + 19.0f, ty + 10.0f);
+        ampTri.lineTo(tx, ty + 20.0f);
         ampTri.closeSubPath();
         g.setColour(litVca ? litCol.withAlpha(0.85f) : juce::Colour(Palette::kSilkWhite).withAlpha(0.55f));
         g.fillPath(ampTri);
+        // Feedback tap node circle beside VCA output
+        g.setColour(juce::Colour(Palette::kBandTeal).withAlpha(0.78f));
+        g.drawEllipse(vcaBox.getRight() - 10.5f, ty + 6.5f, 7.0f, 7.0f, 1.0f);
     }
     drawSubCell({ vcaBox.getX() + 7.0f, vcaBox.getY() + 43.0f, 30.0f, 17.0f }, "AEG");
 
     // EFFECT stage
-    drawStageBox(fxBox, "EFFECT", litFx);
-    drawSubCell({ fxBox.getX() + 4.0f,  fxBox.getY() + 15.0f, 20.0f, 19.0f }, "VARI");
-    drawSubCell({ fxBox.getX() + 27.0f, fxBox.getY() + 15.0f, 20.0f, 19.0f }, "EQ");
-    drawSubCell({ fxBox.getX() + 4.0f,  fxBox.getY() + 39.0f, 20.0f, 21.0f }, "DLY");
-    drawSubCell({ fxBox.getX() + 27.0f, fxBox.getY() + 39.0f, 20.0f, 21.0f }, "REV");
+    drawStageBox(fxBox, "EFFECT", litFx, hoverSchematicStage_ == 4);
+    drawSubCell({ fxBox.getX() + 4.0f,  fxBox.getY() + 15.0f, 21.0f, 19.0f }, "VARI");
+    drawSubCell({ fxBox.getX() + 27.0f, fxBox.getY() + 15.0f, 21.0f, 19.0f }, "EQ");
+    drawSubCell({ fxBox.getX() + 4.0f,  fxBox.getY() + 39.0f, 21.0f, 21.0f }, "DLY");
+    drawSubCell({ fxBox.getX() + 27.0f, fxBox.getY() + 39.0f, 21.0f, 21.0f }, "REV");
 
     // Inter-stage signal arrows with tiny directional arrowheads
     const float midY = boxY + 30.0f;
@@ -1313,12 +1524,25 @@ OpenAN1xEditor::~OpenAN1xEditor() {
 
 void OpenAN1xEditor::paint(juce::Graphics& g) {
     g.fillAll(juce::Colour(an1xui::Palette::kChassisEdge));
-    if (dragOver_) {
-        g.setColour(juce::Colour(an1xui::Palette::kBandTeal).withAlpha(0.18f));
-        g.fillAll();
-        g.setColour(juce::Colour(an1xui::Palette::kBandTeal));
-        g.drawRect(getLocalBounds().reduced(3), 3);
-    }
+}
+
+void OpenAN1xEditor::paintOverChildren(juce::Graphics& g) {
+    if (!dragOver_) return;
+    const auto b = getLocalBounds().toFloat();
+    g.setColour(juce::Colour(0xFF0A1424).withAlpha(0.62f));
+    g.fillRect(b);
+    g.setColour(juce::Colour(an1xui::Palette::kBandTeal));
+    g.drawRoundedRectangle(b.reduced(4.0f), 6.0f, 3.0f);
+
+    const auto pill = juce::Rectangle<float>(b.getCentreX() - 220.0f, b.getCentreY() - 28.0f, 440.0f, 56.0f);
+    g.setColour(juce::Colour(0xFF101926).withAlpha(0.95f));
+    g.fillRoundedRectangle(pill, 8.0f);
+    g.setColour(juce::Colour(an1xui::Palette::kBandTeal));
+    g.drawRoundedRectangle(pill, 8.0f, 1.5f);
+    g.setColour(juce::Colours::white);
+    g.setFont(an1xui::fontSemiCondensed(16.0f));
+    g.drawFittedText("DROP YAMAHA AN1x ROM (.BIN / .ZIP) OR .SYX",
+                     pill.reduced(14.0f, 8.0f).toNearestInt(), juce::Justification::centred, 1);
 }
 
 void OpenAN1xEditor::resized() {
@@ -1327,8 +1551,13 @@ void OpenAN1xEditor::resized() {
     const float sx = float(b.getWidth()) / float(kWidth);
     const float sy = float(b.getHeight()) / float(kHeight);
     const float s  = std::min(sx, sy);
-    panel_.setTransform(juce::AffineTransform::scale(s));
+    const float ox = (float(b.getWidth())  - float(kWidth)  * s) * 0.5f;
+    const float oy = (float(b.getHeight()) - float(kHeight) * s) * 0.5f;
+    panel_.setTransform(juce::AffineTransform::scale(s).translated(ox, oy));
     panel_.setCurrentScale(s);
+    if (resizableCorner != nullptr) {
+        resizableCorner->setBounds(b.getWidth() - 14, b.getHeight() - 14, 14, 14);
+    }
 }
 
 void OpenAN1xEditor::syncFromProcessor() {

@@ -59,13 +59,27 @@ static const uint8_t kFont5x7[95][7] = {
 };
 } // namespace
 
+bool AN1xLcdView::State::operator==(const State& o) const {
+    return text == o.text && cgram == o.cgram && displayOn == o.displayOn &&
+           romLoaded == o.romLoaded && scene1 == o.scene1 && scene2 == o.scene2 &&
+           dualVop3 == o.dualVop3 && fxActive == o.fxActive && voiceNum == o.voiceNum &&
+           std::fabs(activeKnobNorm - o.activeKnobNorm) < 1e-4f && toast == o.toast;
+}
+
 AN1xLcdView::AN1xLcdView() {
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
 void AN1xLcdView::setState(const State& s) {
+    if (state_ == s) return;
     state_ = s;
     repaint();
+}
+
+std::pair<juce::String, juce::String> AN1xLcdView::splitLcdRows(const juce::String& ddram15) {
+    // Preserve exact physical 10+5 DDRAM character column alignment (never strip leading spaces)
+    const juce::String raw = ddram15.paddedRight(' ', 15).substring(0, 15);
+    return { raw.substring(0, 10), raw.substring(10, 15) };
 }
 
 const char* AN1xLcdView::getVariationFxName(uint8_t variType) {
@@ -136,41 +150,40 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
     g.setGradientFill(topEdgeSh);
     g.fillRect(screen.withHeight(10.0f));
 
-    // Split authentic 15-char AN1x DDRAM string into physical Row 1 (chars 0..9) + Row 2 (chars 10..14)
-    const juce::String raw = state_.text.paddedRight(' ', 15).substring(0, 15);
-    const juce::String row1 = raw.substring(0, 10);
-    const juce::String row2 = raw.substring(10, 15).trimStart().paddedRight(' ', 5).substring(0, 5);
+    // Split authentic 15-char AN1x DDRAM string into exact physical Row 1 (0..9) + Row 2 (10..14)
+    const auto [row1, row2] = splitLcdRows(state_.text);
 
-    const auto inner = screen.reduced(8.0f, 6.0f);
+    const auto inner = screen.reduced(8.0f, 5.5f);
 
     // Top tiny segmented LCD header strip
     const auto topStatus = inner.withHeight(12.0f);
     g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(state_.romLoaded ? 0.72f : 0.45f));
     g.setFont(fontCondensed(8.2f));
     g.drawText(state_.romLoaded ? "VOICE" : "STANDBY", topStatus.toNearestInt(), juce::Justification::centredLeft);
-    g.drawText(hovered_ ? "BROWSE 128 >" : (state_.romLoaded ? "PLAY MODE" : "NO ROM"),
+    g.drawText(hovered_ ? (state_.romLoaded ? "BROWSE 128 >" : "LOAD ROM >")
+                        : (state_.romLoaded ? "PLAY MODE" : "NO ROM"),
                topStatus.toNearestInt(), juce::Justification::centredRight);
 
     g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(0.16f));
     g.drawHorizontalLine(int(topStatus.getBottom() + 2.0f), inner.getX(), inner.getRight());
 
-    // Row 1: 10 big crisp 5x7 dot-matrix characters (e.g. "MajorBrass")
-    const auto row1Area = inner.withTrimmedTop(18.0f).withHeight(40.0f);
+    // Compact, authentic landscape layout (zero empty vertical desert between Row 2 and DATA bar)
+    const auto row1Area = inner.withTrimmedTop(16.0f).withHeight(37.0f);
     const float slotW1 = row1Area.getWidth() / 10.0f;
     const float cellW1 = slotW1 * 0.85f;
-    const float cellH1 = std::min(row1Area.getHeight(), cellW1 * 1.74f);
+    const float cellH1 = std::min(row1Area.getHeight(), cellW1 * 1.72f);
     const float row1Y  = row1Area.getCentreY() - cellH1 * 0.5f;
     for (int i = 0; i < 10; ++i) {
         const float cx = row1Area.getX() + float(i) * slotW1 + (slotW1 - cellW1) * 0.5f;
         drawDotChar(g, cx, row1Y, cellW1, cellH1, char(row1[i]));
     }
 
-    // Row 2 Left: 5 big dot-matrix characters (e.g. "004  ") + Row 2 Right: authentic LCD icons
-    const auto row2Area = inner.withTrimmedTop(64.0f).withHeight(38.0f);
+    // Row 2 Left: exact 5 dot-matrix DDRAM columns + Row 2 Right: authentic segmented AN1x icons
+    const auto row2Area = inner.withTrimmedTop(56.0f).withHeight(38.0f);
     const float leftW = row2Area.getWidth() * 0.50f;
     const float slotW2 = leftW / 5.0f;
     const float cellW2 = slotW2 * 0.85f;
-    const float cellH2 = std::min(row2Area.getHeight(), cellW2 * 1.72f);
+    const float cellH2 = std::min(row2Area.getHeight(), cellW2 * 1.70f);
     const float row2Y  = row2Area.getCentreY() - cellH2 * 0.5f;
     for (int i = 0; i < 5; ++i) {
         const float cx = row2Area.getX() + float(i) * slotW2 + (slotW2 - cellW2) * 0.5f;
@@ -195,18 +208,18 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
 
     const float pillW = (iconCol.getWidth() - 4.0f) * 0.5f;
     const float pillH = 14.0f;
-    drawLcdPill({ iconCol.getX(), iconCol.getY() + 2.0f, pillW, pillH }, "SCENE 1", state_.romLoaded && state_.scene1);
-    drawLcdPill({ iconCol.getX() + pillW + 4.0f, iconCol.getY() + 2.0f, pillW, pillH }, "SCENE 2", state_.romLoaded && state_.scene2);
+    drawLcdPill({ iconCol.getX(), iconCol.getY() + 3.0f, pillW, pillH }, "SCENE 1", state_.romLoaded && state_.scene1);
+    drawLcdPill({ iconCol.getX() + pillW + 4.0f, iconCol.getY() + 3.0f, pillW, pillH }, "SCENE 2", state_.romLoaded && state_.scene2);
     drawLcdPill({ iconCol.getX(), iconCol.getY() + 20.0f, pillW, pillH }, "10V DUAL", state_.romLoaded && state_.dualVop3);
     drawLcdPill({ iconCol.getX() + pillW + 4.0f, iconCol.getY() + 20.0f, pillW, pillH },
                 state_.fxActive ? "MDSP" : "EF BYP", state_.romLoaded);
 
     // Subtle hairline separator above bottom Knob Data Graph / Toast row
-    const float sepY = inner.getBottom() - 28.0f;
+    const float sepY = inner.getBottom() - 25.0f;
     g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(0.18f));
     g.drawHorizontalLine(int(sepY), inner.getX(), inner.getRight());
 
-    const auto botArea = inner.withTop(sepY + 4.0f);
+    const auto botArea = inner.withTop(sepY + 3.0f);
     if (state_.toast.isNotEmpty()) {
         g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(0.88f));
         g.setFont(fontCondensed(9.6f));
@@ -216,26 +229,28 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
         // Authentic Yamaha AN1x 11-segment Knob Data Graph
         g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(state_.romLoaded ? 0.80f : 0.42f));
         g.setFont(fontCondensed(8.8f));
-        g.drawText("DATA", int(botArea.getX()), int(botArea.getY()), 30, int(botArea.getHeight()),
+        g.drawText("DATA", int(botArea.getX()), int(botArea.getY()), 28, int(botArea.getHeight()),
                    juce::Justification::centredLeft);
 
         constexpr int kBars = 11;
         const int activeBar = std::clamp(int(std::lround(state_.activeKnobNorm * float(kBars - 1))), 0, kBars - 1);
-        const float graphX = botArea.getX() + 34.0f;
-        const float barPitch = 8.4f;
+        const float graphX = botArea.getX() + 33.0f;
+        const float barAreaW = std::max(72.0f, botArea.getWidth() - 62.0f);
+        const float barPitch = barAreaW / float(kBars);
+        const float barW = std::max(4.5f, barPitch - 2.6f);
         for (int b = 0; b < kBars; ++b) {
-            const float bh = (b == 5) ? (botArea.getHeight() - 2.5f) : (botArea.getHeight() - 6.0f);
-            const float by = botArea.getBottom() - bh - 1.5f;
+            const float bh = (b == 5) ? (botArea.getHeight() - 2.0f) : (botArea.getHeight() - 5.5f);
+            const float by = botArea.getBottom() - bh - 1.0f;
             const bool lit = state_.romLoaded && (b <= activeBar);
             g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(lit ? 0.88f : 0.16f));
-            g.fillRect(graphX + float(b) * barPitch, by, 5.8f, bh);
+            g.fillRect(graphX + float(b) * barPitch, by, barW, bh);
         }
 
         const int pct = int(std::lround(state_.activeKnobNorm * 127.0f));
         g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(state_.romLoaded ? 0.82f : 0.40f));
         g.setFont(fontCondensed(9.2f));
         g.drawText(state_.romLoaded ? juce::String(pct) : "---",
-                   botArea.withTrimmedLeft(126.0f).toNearestInt(),
+                   botArea.withTrimmedLeft(botArea.getWidth() - 26.0f).toNearestInt(),
                    juce::Justification::centredRight);
     }
 
@@ -254,53 +269,8 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
     }
 }
 
-void AN1xLcdView::drawMdspStrip(juce::Graphics& g, juce::Rectangle<float> strip) const {
-    g.setColour(juce::Colour(Palette::kGlassDark));
-    g.fillRoundedRectangle(strip, 3.0f);
-    g.setColour(juce::Colour(0xFF263141));
-    g.drawRoundedRectangle(strip, 3.0f, 0.9f);
-
-    const auto inner = strip.reduced(7.0f, 3.5f);
-    const auto topRow = inner.withHeight(inner.getHeight() * 0.50f);
-    const auto botRow = inner.withTop(topRow.getBottom());
-
-    // Top row: live Variation FX type & wet percent + green active LED
-    const bool fxLive = state_.romLoaded && state_.fxActive;
-    drawRoundLed(g, topRow.getX() + 3.5f, topRow.getCentreY(), 2.6f,
-                 juce::Colour(Palette::kLedGreen), fxLive, 0.95f);
-
-    const int wetPct = int(std::lround(float(state_.variWet) * 100.0f / 127.0f));
-    const juce::String variText = !state_.romLoaded
-        ? juce::String("MDSP STANDBY")
-        : (state_.fxActive
-            ? (juce::String(getVariationFxName(state_.variType)) + " " + juce::String(wetPct) + "%")
-            : juce::String("MDSP BYPASS"));
-    g.setColour(fxLive ? juce::Colour(Palette::kLcdCtr) : juce::Colour(Palette::kSilkMuted));
-    g.setFont(fontSemiCondensed(10.0f));
-    g.drawFittedText(variText, topRow.withTrimmedLeft(11.0f).toNearestInt(), juce::Justification::centredLeft, 1);
-
-    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.75f));
-    g.setFont(fontCondensed(8.5f));
-    g.drawFittedText("YSS233", topRow.toNearestInt(), juce::Justification::centredRight, 1);
-
-    // Bottom row: Delay & Reverb send levels
-    const juce::String sendText = "DLY " + juce::String(int(state_.delayLvl))
-                                + "   |   REV " + juce::String(int(state_.revLvl));
-    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.84f));
-    g.setFont(fontCondensed(9.5f));
-    g.drawFittedText(sendText, botRow.toNearestInt(), juce::Justification::centredLeft, 1);
-
-    g.setColour(juce::Colour(Palette::kBandTeal).withAlpha(0.82f));
-    g.setFont(fontCondensed(8.5f));
-    g.drawFittedText("44.1 kHz", botRow.toNearestInt(), juce::Justification::centredRight, 1);
-}
-
 void AN1xLcdView::paint(juce::Graphics& g) {
-    auto b = getLocalBounds().toFloat();
-    auto fxStrip = b.removeFromBottom(38.0f);
-    b.removeFromBottom(8.0f);
-    drawLcdGlass(g, b);
-    drawMdspStrip(g, fxStrip);
+    drawLcdGlass(g, getLocalBounds().toFloat());
 }
 
 void AN1xLcdView::mouseDown(const juce::MouseEvent&) {

@@ -40,9 +40,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered AN1x
 ## Front panel and controls
 
 - Hardware-authentic 1997 matte slate-blue AN1x enclosure with aspect-ratio-locked window scaling (`75%`, `100%`, `125%`, or corner drag resize).
-- Left control matrix featuring the recessed **VOLUME** knob, **SCENE 1 / 2** switches with hardware LEDs, and 8 sculpted Yamaha pointer knobs mounted over their signature 4-color horizontal banded parameter cards (`SYNC/FM` & `PEG/LFO`, `VCO 1` & `VCO 2`, `VCF` & `MIX/VCF`, `VCA`, and `ASSIGN 1–8`).
-- Unified matte-black display bezel combining the 4×2 color-coded **KNOB PARAMETER GROUP** switches with an authentic transreflective sage-green 10+5 dot-matrix HD44780 LCD (with 11-segment Knob Data Graph) and live YSS233 MDSP effects readout.
-- **PROGRAM CHANGE** 4×3 numeric keypad, 2×2 performance switches (`PORTAMENTO`, `LAYER`, `STORE`, `ARPEGGIO/SEQ`), 6-position **Edit Rotary** selector (`SCENE SETUP` through `UTILITY`), and interactive `VCO -> MIX/VCF -> VCA -> EFFECT` signal-flow schematic.
+- Left control matrix featuring the recessed **VOLUME** knob, **SCENE 1 / 2** switches with hardware LEDs plus a one-click **CTRL** Scene Morph trigger (simultaneous Scene 1 + 2 press), and 8 sculpted Yamaha pointer knobs mounted over their signature 4-color horizontal banded parameter cards (steel-blue `SYNC/FM`, jet-black `PEG/LFO`, `VCO 1` & `VCO 2`, `VCF` & `MIX/VCF`, `VCA`, and `ASSIGN 1–8`).
+- Unified matte-black display bezel combining the 4×2 color-coded **KNOB PARAMETER GROUP** switches with an authentic wide-landscape transreflective sage-green 10+5 dot-matrix HD44780 LCD (preserving exact DDRAM spacing and 11-segment Knob Data Graph) and a clickable full-width YSS233 MDSP effects readout bar.
+- **PROGRAM CHANGE** 4×3 numeric keypad, 2×2 performance switches (`PORTAMENTO`, silver-cap `LAYER`, `STORE`, `ARPEGGIO/SEQ`), latching 6-position **Edit Rotary** selector (`VOICE SCENE SETUP` through `UTIL SETUP`), and clickable `VCO -> MIX/VCF -> VCA -> EFFECT` signal-flow schematic.
 - Authentic bottom-left sculpted performance bay housing the horizontal recessed **X / Z Ribbon Controller** directly above narrow ribbed cylindrical **Pitch Bend** and **Modulation** wheels, paired with a playable 61-key C2–C7 synthesizer keyboard.
 - Slim top studio bar with live Dual-VOP3 oscilloscope, 10-voice activity LEDs, 16-segment stereo L/R peak meters, clickable 128-voice browser with `<` / `>` stepping, **LOAD ROM**, **FACTORY**, **TEST**, **CHORD**, **FX ON**, and **PANIC**.
 
