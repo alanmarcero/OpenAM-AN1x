@@ -28,6 +28,7 @@ set(AN1X_HW_SOURCES
     src/hw/AN1xBoard.cpp
 )
 add_library(an1x_core STATIC ${AN1X_HW_SOURCES})
+set_target_properties(an1x_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(an1x_core PUBLIC src)
 if(MSVC)
     target_compile_options(an1x_core PRIVATE /O2 /fp:precise /W3)

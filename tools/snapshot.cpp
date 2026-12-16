@@ -179,6 +179,28 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         const bool resetOk = (proc.getUiSnapshot().editRotaryPos == 0);
         check(clampedLo && clampedHi && setOk && resetOk,
               "editRotaryPos_ clamps to 0..5 and resets cleanly on setStateInformation");
+
+        // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        auto lockExt = proc.getExtendedSettings();
+        lockExt.rt.lockMasterSection = true;
+        lockExt.rt.masterVolumeDb = -4.5f;
+        lockExt.rt.limiterMode = 2;
+        proc.applyExtendedSettings(lockExt);
+        if (auto* mp = proc.apvts.getParameter("master_volume"))
+            mp->setValueNotifyingHost(0.36f);
+        proc.setStateInformation(saved.getData(), int(saved.getSize()));
+        const auto afterExt = proc.getExtendedSettings();
+        const float lockedMaster = proc.apvts.getParameter("master_volume") != nullptr
+                                       ? proc.apvts.getParameter("master_volume")->getValue()
+                                       : 0.0f;
+        check(afterExt.rt.lockMasterSection
+                  && std::fabs(afterExt.rt.masterVolumeDb - (-4.5f)) < 0.01f
+                  && afterExt.rt.limiterMode == 2
+                  && std::fabs(lockedMaster - 0.36f) < 0.01f,
+              "lockMasterSection preserves master volume & limiter across setStateInformation()");
+        lockExt.rt.lockMasterSection = false;
+        proc.applyExtendedSettings(lockExt);
+        proc.setStateInformation(saved.getData(), int(saved.getSize()));
     }
 
     // 8. Teardown safety while a hardware switch button inside An1xPanel is held pressed
