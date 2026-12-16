@@ -212,7 +212,7 @@ private:
     void setToastLocked(const juce::String& msg);
     void advanceOfflineMsLocked(double ms);
     juce::MemoryBlock capturePatchStateBlock();
-    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     mutable std::mutex boardMutex_;
     openan1x::AN1xBoard board_;

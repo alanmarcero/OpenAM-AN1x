@@ -198,6 +198,35 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                   && afterExt.rt.limiterMode == 2
                   && std::fabs(lockedMaster - 0.36f) < 0.01f,
               "lockMasterSection preserves master volume & limiter across setStateInformation()");
+
+        // Regression: pastePatchFromClipboard preserves locked master_volume & locked parameters
+        if (auto* mp = proc.apvts.getParameter("master_volume")) mp->setValueNotifyingHost(0.90f);
+        proc.copyPatchToClipboard();
+        if (auto* mp = proc.apvts.getParameter("master_volume")) mp->setValueNotifyingHost(0.28f);
+        if (auto* kp = proc.apvts.getParameter("knob_1")) kp->setValueNotifyingHost(0.77f);
+        proc.midiCc().setLocked("knob_1", true);
+        proc.pastePatchFromClipboard();
+        const float pasteMaster = proc.apvts.getParameter("master_volume") != nullptr
+                                      ? proc.apvts.getParameter("master_volume")->getValue()
+                                      : 0.0f;
+        const float pasteKnob1 = proc.apvts.getParameter("knob_1") != nullptr
+                                     ? proc.apvts.getParameter("knob_1")->getValue()
+                                     : 0.0f;
+        check(std::fabs(pasteMaster - 0.28f) < 0.01f && std::fabs(pasteKnob1 - 0.77f) < 0.01f,
+              "pastePatchFromClipboard preserves locked master_volume and locked parameters");
+        proc.midiCc().setLocked("knob_1", false);
+
+        // Regression: sendAllNotesOff() uses keyboardState.reset() so next block does not inject stale NoteOff
+        proc.keyboardState.noteOn(1, 60, 0.85f);
+        proc.sendAllNotesOff();
+        juce::MidiBuffer postPanicMidi;
+        postPanicMidi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+        proc.keyboardState.processNextMidiBuffer(postPanicMidi, 0, 128, true);
+        bool hadStaleNoteOff = false;
+        for (const auto meta : postPanicMidi)
+            if (meta.getMessage().isNoteOff()) hadStaleNoteOff = true;
+        check(!hadStaleNoteOff, "sendAllNotesOff() does not inject stale MidiKeyboardState NoteOff on next block");
+
         lockExt.rt.lockMasterSection = false;
         proc.applyExtendedSettings(lockExt);
         proc.setStateInformation(saved.getData(), int(saved.getSize()));

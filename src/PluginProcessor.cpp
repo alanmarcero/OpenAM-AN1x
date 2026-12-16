@@ -1069,7 +1069,7 @@ void OpenAN1xProcessor::triggerAuditionChord(bool down) {
 
 void OpenAN1xProcessor::sendAllNotesOff() {
     auditionDown_ = false;
-    keyboardState.allNotesOff(0);
+    keyboardState.reset();
     midiCc_.clearPerformance();
     UiCmd c;
     c.type = UiCmd::Type::Panic;
@@ -1326,7 +1326,7 @@ void OpenAN1xProcessor::copyPatchToClipboard() {
 
 bool OpenAN1xProcessor::pastePatchFromClipboard() {
     if (clipboardBlock_.getSize() == 0) return false;
-    applyPatchStateBlock(clipboardBlock_);
+    applyPatchStateBlock(clipboardBlock_, true);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
     return true;
@@ -1340,7 +1340,7 @@ bool OpenAN1xProcessor::importPatchFile(const juce::File& file) {
     if (ext == ".an1xpatch") {
         juce::MemoryBlock mb;
         if (!file.loadFileAsData(mb)) return false;
-        applyPatchStateBlock(mb);
+        applyPatchStateBlock(mb, true);
         return true;
     }
     if (ext == ".zip") {
@@ -1437,12 +1437,25 @@ juce::MemoryBlock OpenAN1xProcessor::capturePatchStateBlock() {
     return mb;
 }
 
-void OpenAN1xProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
+void OpenAN1xProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked) {
     if (mb.getSize() == 0) return;
     auto t = juce::ValueTree::readFromData(mb.getData(), mb.getSize());
     if (!t.isValid()) return;
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> preserved;
+    if (preserveLocked) {
+        const bool lockMaster = extSettings_.rt.lockMasterSection;
+        for (auto* p : getParameters()) {
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc_.isLocked(id) || (lockMaster && id == "master_volume"))
+                    preserved.emplace_back(ranged, ranged->getValue());
+            }
+        }
+    }
     if (auto paramsTree = t.getChildWithName(apvts.state.getType()); paramsTree.isValid())
         apvts.replaceState(paramsTree.createCopy());
+    for (const auto& [ranged, val] : preserved)
+        ranged->setValueNotifyingHost(val);
     if (const auto* eb = t.getProperty("editBuf").getBinaryData();
         eb != nullptr && eb->getSize() == openan1x::AN1xBoard::kEditBufSize) {
         std::array<uint8_t, openan1x::AN1xBoard::kEditBufSize> buf{};
