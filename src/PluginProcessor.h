@@ -1,16 +1,31 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #pragma once
 
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "hw/AN1xBoard.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
+#include "suite/MidiCcMapping.h"
+#include "suite/MidiOutFramer.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
 
 #include <array>
 #include <atomic>
+#include <cstring>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
-class OpenAN1xProcessor : public juce::AudioProcessor {
+class OpenAN1xProcessor : public juce::AudioProcessor, private juce::Timer {
 public:
     struct UiSnapshot {
         juce::String lcdText = "NO ROM LOADED  ";
@@ -24,19 +39,46 @@ public:
         juce::String romFilename;
         juce::String statusToast;
 
-        // Live firmware LED states (decoded from 0x23C945..0x23C94C)
         bool ledScene1 = true;
         bool ledScene2 = false;
-        std::array<bool, 8> ledKnobGroup{}; // PtLfo, SyncFm, Vco1, Vco2, MixVcf, Vcf, Vca, Assign
+        std::array<bool, 8> ledKnobGroup{};
         int editRotaryPos = 0;
 
-        // Live audio, 10-voice VOP3 telemetry, and real-time waveform scope
         float peakL = 0.0f;
         float peakR = 0.0f;
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
         std::array<float, 10> voiceLevels{};
         std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
 
-        // Live MDSP FX summary synced from AN1x Edit Buffer
+        uint8_t variType = 0;
+        uint8_t variWet  = 0;
+        uint8_t delayLvl = 0;
+        uint8_t revLvl   = 0;
+    };
+
+    struct UiSnapshotPod {
+        char lcdText[20]{};
+        std::array<std::array<uint8_t, 8>, 8> cgram{};
+        bool displayOn = false;
+        bool romLoaded = false;
+        bool dualVop3  = true;
+        int currentVoice = 0;
+        char currentVoiceName[24]{};
+        char romFilename[96]{};
+        char statusToast[128]{};
+        bool ledScene1 = true;
+        bool ledScene2 = false;
+        std::array<bool, 8> ledKnobGroup{};
+        int editRotaryPos = 0;
+        float peakL = 0.0f;
+        float peakR = 0.0f;
+        float limiterGrDb = 0.0f;
+        bool clipped = false;
+        float cpuLoadPct = 0.0f;
+        std::array<float, 10> voiceLevels{};
+        std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
         uint8_t variType = 0;
         uint8_t variWet  = 0;
         uint8_t delayLvl = 0;
@@ -44,9 +86,8 @@ public:
     };
 
     OpenAN1xProcessor();
-    ~OpenAN1xProcessor() override = default;
+    ~OpenAN1xProcessor() override;
 
-    // AudioProcessor overrides
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
@@ -70,12 +111,18 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // Thread-safe UI -> Hardware actions
+    // UI -> Hardware actions (lock-free on audio path)
     bool loadRomFromFile(const juce::File& file, bool persistPath = true);
     bool loadSysexFromFile(const juce::File& file);
+    bool loadAn1File(const juce::File& file);
+    bool exportCurrentVoiceSysex(const juce::File& file);
+    bool exportSramBackup(const juce::File& file);
+    bool importSramBackup(const juce::File& file);
     void setPanelSwitch(openan1x::AN1xBoard::SwitchId sw, bool pressed);
     void setEditRotaryPosition(int pos0to5);
     void triggerSceneControlMorph();
+    void copyScene1To2();
+    void swapScenes();
     void setHardwareKnob(int knob0to7, float norm0to1);
     void setPitchBendWheel(float normMinus1ToPlus1);
     void setModWheel(float norm0to1);
@@ -86,8 +133,57 @@ public:
     void sendAllNotesOff();
     void sendVirtualMidi(const juce::MidiMessage& msg);
 
+    // Direct SRAM edit-buffer helpers for Phase 3 Free EG / Mod Matrix / Step Seq overlay
+    uint8_t readEditBufferByte(size_t relOffset) const;
+    void writeEditBufferByte(size_t relOffset, uint8_t val);
+
+    // Optional Bi-Directional Hardware MIDI Link ("AN Link") & Expanded Polyphony
+    bool setHardwareMidiLink(const juce::String& deviceId);
+    juce::String hardwareMidiLinkName() const;
+    void setExpandedPolyphony(bool enable);
+    bool isExpandedPolyphony() const noexcept { return expandedPoly_.load(std::memory_order_relaxed); }
+
     std::vector<juce::String> getAllVoiceNames() const;
     UiSnapshot getUiSnapshot() const;
+    suite::HardwareRomInfo buildHardwareRomInfo() const;
+
+    // Shared Suite API
+    MidiCcMapping& midiCc() { return midiCc_; }
+    const suite::ExtendedSettings& getExtendedSettings() const noexcept { return extSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& next);
+    suite::MtsEspClient& mtsClient() noexcept { return mtsEsp_; }
+    suite::PatchBankManager& patchManager() noexcept { return patchManager_; }
+    void rebuildPatchManagerBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentPatchToUserBank(const juce::String& name, const juce::String& bankId);
+    void revertToSavedPatch();
+    void initPatch();
+    void mutateCurrentPatch(float amount);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    bool importPatchFile(const juce::File& file);
+    bool exportPatchPackZip(const juce::File& destZip);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
+    bool performUndo();
+    bool performRedo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void selectAbSlot(int slot);
+    void copyActiveAbSlot();
+    int abActiveSlot() const noexcept { return abSlots_.activeSlot(); }
+    bool isPatchDirty() const noexcept { return patchDirty_.load(std::memory_order_relaxed); }
+    juce::File renderPreviewWav();
+    juce::File renderStepSeqMidiClip();
+
+    int savedEditorWidth() const noexcept { return savedEditorW_.load(std::memory_order_relaxed); }
+    int savedEditorHeight() const noexcept { return savedEditorH_.load(std::memory_order_relaxed); }
+    void setSavedEditorSize(int w, int h) noexcept {
+        savedEditorW_.store(w, std::memory_order_relaxed);
+        savedEditorH_.store(h, std::memory_order_relaxed);
+    }
 
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
@@ -95,19 +191,19 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
 private:
-    mutable std::mutex boardMutex_;
-    openan1x::AN1xBoard board_;
+    struct UiCmd {
+        enum class Type : uint8_t { Knob, PitchBend, ModWheel, Ribbon, VirtualMidi, Panic } type = Type::Panic;
+        int i1 = 0;
+        float f1 = 0.0f;
+        float f2 = 0.0f;
+        uint8_t midiBytes[3]{};
+        uint8_t midiLen = 0;
+    };
 
-    std::array<float, 8> lastKnobSent_{ 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
-    int  editRotaryPos_ = 0;
-    bool auditionDown_ = false;
-
-    mutable std::mutex snapMutex_;
-    UiSnapshot snapshot_;
-    juce::String loadedRomPath_;
-    juce::String statusToast_;
-    int toastFramesRemaining_ = 0;
-
+    void timerCallback() override;
+    void enqueueCmd(const UiCmd& cmd) noexcept;
+    void drainUiCommandsLocked();
+    void emitMidiClockIfNeededLocked(int numSamples, double bpm, bool playing);
     void autoDiscoverAndLoadRom();
     bool tryLoadRomBytesFromFile(const juce::File& file, std::vector<uint8_t>& outBytes, juce::String& outName);
     void saveRomPathConfig(const juce::String& path);
@@ -115,6 +211,57 @@ private:
     void refreshSnapshotLocked();
     void setToastLocked(const juce::String& msg);
     void advanceOfflineMsLocked(double ms);
+    juce::MemoryBlock capturePatchStateBlock();
+    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+
+    mutable std::mutex boardMutex_;
+    openan1x::AN1xBoard board_;
+    std::unique_ptr<openan1x::AN1xBoard> boardExp_;
+    std::vector<float> expBufL_;
+    std::vector<float> expBufR_;
+    std::array<uint8_t, 128> noteBoardAssign_{};
+    uint32_t expRobin_ = 0;
+    std::atomic<bool> expandedPoly_{ false };
+    std::unique_ptr<juce::MidiOutput> hwMidiLinkOut_;
+    juce::String hwMidiLinkName_;
+
+    MidiCcMapping midiCc_{ apvts };
+    suite::StateUndoManager undo_;
+    suite::AbCompareSlots abSlots_;
+    suite::ExtendedSettings extSettings_;
+    mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
+    suite::MtsEspClient mtsEsp_;
+    suite::SafetyLimiter safetyLimiter_;
+    suite::MidiOutFramer<> midiOutFramer_;
+    suite::PatchBankManager patchManager_{ "OpenAM-AN1x" };
+    juce::File userBanksRoot_;
+    juce::MemoryBlock lastSavedBlock_;
+    juce::MemoryBlock clipboardBlock_;
+
+    std::array<std::atomic<float>*, 8> knobRawPtrs_{};
+    std::atomic<float>* masterRawPtr_ = nullptr;
+    std::atomic<float>* fxRawPtr_ = nullptr;
+    std::array<float, 8> lastKnobSent_{ 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    int  editRotaryPos_ = 0;
+    bool auditionDown_ = false;
+    double sampleRate_ = 48000.0;
+    bool hostWasPlaying_ = false;
+    double midiClockPhase_ = 0.0;
+    float lastCpuPct_ = 0.0f;
+
+    suite::SpscRing<UiCmd, 256> uiCmdFifo_;
+    mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+
+    juce::String loadedRomPath_;
+    std::string loadedRomSha256_;
+    uint32_t loadedRomCrc32_ = 0;
+    char statusToastBuf_[128]{};
+    int toastFramesRemaining_ = 0;
+    std::atomic<bool> patchDirty_{ false };
+    std::atomic<int> savedEditorW_{ 0 };
+    std::atomic<int> savedEditorH_{ 0 };
+
+    suite::LastSessionState lastSession_{ *this, "OpenAM-AN1x" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAN1xProcessor)
 };

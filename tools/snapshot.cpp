@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "hw/AN1xBoard.h"
+#include "suite/MidiOutFramer.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -299,6 +300,59 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                              plan.sysexFiles[0] == "bank.syx");
         check(planOk, "classifyDroppedFiles ignores unrelated files and orders ROMs before .syx");
     }
+
+    // 14. Phase 0-3 commercial suite checks: MidiOutFramer, Live Edit Buffer, Scene Swap, .an1/.syx, QWERTY OFF, Overlays
+    {
+        suite::MidiOutFramer<> framer;
+        juce::MidiBuffer out;
+        const uint8_t stream[] = { 0xF0, 0x43, 0x00, 0x5C, 0xF8, 0x10, 0xF7, 0xB0, 0x4A, 0x55 };
+        for (uint8_t b : stream) framer.pushByteToMidiBuffer(b, 0, out);
+        int syx = 0, clk = 0, cc = 0;
+        for (const auto m : out) {
+            if (m.getMessage().isSysEx()) ++syx;
+            else if (m.getMessage().isMidiClock()) ++clk;
+            else if (m.getMessage().isController()) ++cc;
+        }
+        check(syx == 1 && clk == 1 && cc == 1, "MidiOutFramer streams SysEx + interleaved clock + CC cleanly");
+
+        OpenAN1xProcessor p1;
+        p1.prepareToPlay(48000.0, 256);
+        const size_t s1Rel = openan1x::AN1xBoard::kScene1Offset - openan1x::AN1xBoard::kEditBufOffset;
+        const size_t s2Rel = openan1x::AN1xBoard::kScene2Offset - openan1x::AN1xBoard::kEditBufOffset;
+        p1.writeEditBufferByte(s1Rel + 5, 0x5Au);
+        p1.writeEditBufferByte(s2Rel + 5, 0x2Bu);
+        p1.swapScenes();
+        check(p1.readEditBufferByte(s1Rel + 5) == 0x2Bu && p1.readEditBufferByte(s2Rel + 5) == 0x5Au,
+              "Scene 1 <-> Scene 2 swap exchanges exact SRAM edit buffer bytes");
+
+        juce::MemoryBlock state;
+        p1.getStateInformation(state);
+        OpenAN1xProcessor p2;
+        p2.prepareToPlay(48000.0, 256);
+        p2.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        check(p2.readEditBufferByte(s1Rel + 5) == 0x2Bu && p2.readEditBufferByte(s2Rel + 5) == 0x5Au,
+              "Live unsaved SRAM edit buffer survives DAW state round-trip");
+
+        const auto tmpSyx = juce::File::createTempFile(".an1x_export.syx");
+        const bool syxOk = p1.exportCurrentVoiceSysex(tmpSyx) && tmpSyx.getSize() > 1000;
+        tmpSyx.deleteFile();
+        check(syxOk, "Yamaha AN1x Single Voice Bulk Dump .syx export succeeds");
+
+        const auto tmpAn1 = juce::File::createTempFile(".an1x_test.an1");
+        std::vector<uint8_t> an1Data(16 + 0x0496u, 0x33u);
+        std::memcpy(an1Data.data(), "AN1x", 4);
+        an1Data[16 + 0x0368u + 3] = 0x6Cu;
+        tmpAn1.replaceWithData(an1Data.data(), an1Data.size());
+        const bool an1Ok = p1.loadAn1File(tmpAn1) && p1.readEditBufferByte(s1Rel + 3) == 0x6Cu;
+        tmpAn1.deleteFile();
+        check(an1Ok, "Legacy An1xEdit (.an1) voice import loads cleanly into live edit buffer");
+
+        check(!ed.getWantsKeyboardFocus(), "QWERTY keyboard capture OFF by default in plugin");
+        ed.setBrowserOverlayVisible(true);
+        ed.setSettingsOverlayVisible(true);
+        ed.toggleDeepEditorOverlay();
+        ed.toggleDeepEditorOverlay();
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {
@@ -344,9 +398,15 @@ int main(int argc, char** argv) {
     float scale = 2.0f;
     bool demoMode = false;
     bool noRomPreview = false;
+    bool verifyUiOnly = false;
 
     int positional = 0;
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--verify-ui") == 0) {
+            verifyUiOnly = true;
+            demoMode = true;
+            continue;
+        }
         if (std::strcmp(argv[i], "--demo") == 0) {
             demoMode = true;
             continue;
@@ -416,6 +476,10 @@ int main(int argc, char** argv) {
     std::unique_ptr<OpenAN1xEditor> ed(static_cast<OpenAN1xEditor*>(proc.createEditor()));
     verifyLayoutInvariants(*ed);
     verifyHardwareAndUiContracts(proc, *ed);
+    if (verifyUiOnly) {
+        std::printf("OpenAN1xShot --verify-ui: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
+        return gFails == 0 ? 0 : 1;
+    }
 
     if (demoMode && !hasLiveRom) {
         for (int n : kChord) proc.keyboardState.noteOn(1, n, 0.85f);

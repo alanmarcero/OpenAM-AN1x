@@ -103,7 +103,8 @@ void AN1xBoard::reset(bool preserveNvram) {
     switchMatrix_.fill(0);
     switchCol_ = 0;
     adcMuxSel_ = 0;
-    midiOutFifo_.clear();
+    midiOutHead_ = 0;
+    midiOutTail_ = 0;
     cpuCycleAccum_ = 0.0;
     resamplePhase_ = 0.0;
     prevL_ = prevR_ = currL_ = currR_ = 0.0f;
@@ -144,10 +145,42 @@ void AN1xBoard::sendMidiMessage(const uint8_t* data, size_t len) {
     }
 }
 
+bool AN1xBoard::popMidiOutByte(uint8_t& out) noexcept {
+    if (midiOutHead_ == midiOutTail_) return false;
+    out = midiOutRing_[midiOutTail_];
+    midiOutTail_ = (midiOutTail_ + 1) & (kMidiOutCap - 1);
+    return true;
+}
+
 std::vector<uint8_t> AN1xBoard::drainMidiOut() {
     std::vector<uint8_t> out;
-    out.swap(midiOutFifo_);
+    uint8_t b = 0;
+    while (popMidiOutByte(b)) out.push_back(b);
     return out;
+}
+
+std::array<uint8_t, AN1xBoard::kEditBufSize> AN1xBoard::captureEditBuffer() const noexcept {
+    std::array<uint8_t, kEditBufSize> buf{};
+    if (sram_.size() >= kEditBufOffset + kEditBufSize)
+        std::memcpy(buf.data(), sram_.data() + kEditBufOffset, kEditBufSize);
+    return buf;
+}
+
+void AN1xBoard::restoreEditBuffer(const std::array<uint8_t, kEditBufSize>& buf) noexcept {
+    if (sram_.size() >= kEditBufOffset + kEditBufSize)
+        std::memcpy(sram_.data() + kEditBufOffset, buf.data(), kEditBufSize);
+}
+
+void AN1xBoard::copyScene1To2() noexcept {
+    if (sram_.size() >= kScene2Offset + kSceneSize)
+        std::memcpy(sram_.data() + kScene2Offset, sram_.data() + kScene1Offset, kSceneSize);
+}
+
+void AN1xBoard::swapScenes() noexcept {
+    if (sram_.size() >= kScene2Offset + kSceneSize)
+        std::swap_ranges(sram_.data() + kScene1Offset,
+                         sram_.data() + kScene1Offset + kSceneSize,
+                         sram_.data() + kScene2Offset);
 }
 
 void AN1xBoard::setSwitch(int col, int bit, bool pressed) {
@@ -602,9 +635,10 @@ uint16_t AN1xBoard::onAdcSample(int channel) {
 }
 
 void AN1xBoard::onSci1TxByte(uint8_t byte) {
-    if (midiOutFifo_.size() < 4096) {
-        midiOutFifo_.push_back(byte);
-    }
+    const size_t next = (midiOutHead_ + 1) & (kMidiOutCap - 1);
+    if (next == midiOutTail_) return;
+    midiOutRing_[midiOutHead_] = byte;
+    midiOutHead_ = next;
 }
 
 bool AN1xBoard::isIrq4Asserted() const {
