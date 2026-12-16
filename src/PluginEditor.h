@@ -4,6 +4,9 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/PatchBrowserComponent.h"
+#include "suite/SuiteToolbar.h"
 #include "ui/AN1xLcdView.h"
 #include "ui/AN1xLook.h"
 #include "ui/An1xKeyboard.h"
@@ -33,8 +36,10 @@ public:
                               const std::array<float, 8>& knobValues);
     void clearPreviewOverride() { previewOverride_ = false; }
     void setCurrentScale(float scale);
+    void setScrollWheelEnabled(bool enabled);
 
     std::function<void(float)> onScaleRequest;
+    std::function<void(const juce::String&, const juce::String&, int, bool, bool, const juce::String&)> onHoverInfo;
 
     // Exposed for automated layout/overlap & interaction verification in headless snapshot tests
     std::vector<juce::Rectangle<int>> getInteractiveChildBounds() const;
@@ -75,11 +80,24 @@ private:
     std::array<juce::Slider, 8> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttachments_;
     struct HoverRepaintListener : public juce::MouseListener {
-        juce::Component& target;
-        explicit HoverRepaintListener(juce::Component& t) : target(t) {}
-        void mouseEnter(const juce::MouseEvent&) override { target.repaint(); }
-        void mouseExit(const juce::MouseEvent&) override  { target.repaint(); }
+        An1xPanel& owner;
+        explicit HoverRepaintListener(An1xPanel& o) : owner(o) {}
+        void mouseEnter(const juce::MouseEvent& e) override {
+            owner.notifySliderHover(e.eventComponent, true);
+            owner.repaint();
+        }
+        void mouseExit(const juce::MouseEvent& e) override {
+            owner.notifySliderHover(e.eventComponent, false);
+            owner.repaint();
+        }
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu() || e.mods.isAltDown())
+                owner.openSliderContextMenu(e.eventComponent);
+        }
     } knobHoverListener_{ *this };
+
+    void notifySliderHover(juce::Component* comp, bool entered);
+    void openSliderContextMenu(juce::Component* comp);
 
     // 8 Color-coded Knob Parameter Group tiles inside black display bezel
     std::array<std::unique_ptr<An1xButton>, 8> groupBtns_;
@@ -151,8 +169,10 @@ class OpenAN1xEditor : public juce::AudioProcessorEditor,
                        public juce::FileDragAndDropTarget,
                        private juce::Timer {
 public:
+    static constexpr int kToolbarH = 28;
+    static constexpr int kHoverH = 20;
     static constexpr int kWidth  = an1xui::An1xPanel::kWidth;
-    static constexpr int kHeight = an1xui::An1xPanel::kHeight;
+    static constexpr int kHeight = an1xui::An1xPanel::kHeight + kToolbarH + kHoverH;
 
     explicit OpenAN1xEditor(OpenAN1xProcessor& proc);
     ~OpenAN1xEditor() override;
@@ -174,13 +194,29 @@ public:
 
     void syncFromProcessor();
     an1xui::An1xPanel& panel() { return panel_; }
+    void setBrowserOverlayVisible(bool show);
+    void setSettingsOverlayVisible(bool show);
+    void toggleDeepEditorOverlay();
+    bool keyPressed(const juce::KeyPress& key) override;
 
 private:
     OpenAN1xProcessor& processor_;
     an1xui::An1xPanel panel_;
+    std::unique_ptr<suite::SuiteToolbar> suiteToolbar_;
+    suite::HoverInfoBar hoverBar_;
+    std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;
+    std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
+    std::unique_ptr<juce::Component> deepEditor_;
+    std::unique_ptr<juce::FileChooser> fileChooser_;
+    suite::UiTheme uiTheme_ = suite::UiTheme::Original;
+    bool qwertyEnabled_ = false;
+    bool showHoverBar_ = true;
     bool dragOver_ = false;
 
     void timerCallback() override;
+    void applyUiPreferences(const suite::ExtendedSettings& s);
+    void togglePatchBrowserOverlay();
+    void toggleExtendedSettingsOverlay();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAN1xEditor)
 };

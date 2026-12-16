@@ -2,10 +2,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-    if(NOT CMAKE_OSX_ARCHITECTURES)
-        set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
-    endif()
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 endif()
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -18,6 +15,10 @@ project(OpenAN1x VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(OpenAMSuite)
+include(CTest)
 
 # Pure C++17 hardware emulator core (zero JUCE dependency)
 set(AN1X_HW_SOURCES
@@ -73,7 +74,7 @@ if(OPENAN1X_BUILD_PLUGIN)
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         VST3_CATEGORIES Instrument Synth
         AU_MAIN_TYPE kAudioUnitType_MusicDevice
@@ -107,8 +108,14 @@ if(OPENAN1X_BUILD_PLUGIN)
             an1x_core
             OpenAN1xFonts
             juce::juce_audio_utils
+            juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+
+    openam_configure_audio_drivers(OpenAN1x)
+    openam_attach_low_latency_standalone(OpenAN1x "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenAN1x "com.alanmarcero.openaman1x" instrument synthesizer polyphonic stereo)
+    openam_sign_macos_bundles(OpenAN1x)
 
     option(OPENAN1X_SNAPSHOT "Build OpenAN1xShot headless screenshot & verification tool" ON)
     if(OPENAN1X_SNAPSHOT)
@@ -127,6 +134,8 @@ if(OPENAN1X_BUILD_PLUGIN)
             an1x_core
             OpenAN1xFonts
             juce::juce_audio_utils
+            juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        add_test(NAME an1x_ui_suite_checks COMMAND OpenAN1xShot --verify-ui)
     endif()
 endif()

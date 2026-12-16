@@ -55,7 +55,22 @@ public:
     // Hardware MIDI Input (goes straight into H8/3002 SCI1 UART @ 31,250 bps)
     void sendMidiByte(uint8_t b);
     void sendMidiMessage(const uint8_t* data, size_t len);
+    bool popMidiOutByte(uint8_t& out) noexcept;
     std::vector<uint8_t> drainMidiOut();
+
+    // Live Edit Buffer SRAM slice (0x029100..0x02994F: Common + Free EG + Ctrl Matrix + Scene 1 + Scene 2 + Step Seq)
+    static constexpr size_t kEditBufOffset = 0x029100u;
+    static constexpr size_t kEditBufSize   = 0x0850u;
+    static constexpr size_t kScene1Offset  = 0x0297AEu;
+    static constexpr size_t kScene2Offset  = 0x029822u;
+    static constexpr size_t kSceneSize     = 0x0074u;
+    static constexpr size_t kStepSeqOffset = 0x0298FCu;
+    static constexpr size_t kStepSeqSize   = 0x0046u;
+
+    std::array<uint8_t, kEditBufSize> captureEditBuffer() const noexcept;
+    void restoreEditBuffer(const std::array<uint8_t, kEditBufSize>& buf) noexcept;
+    void copyScene1To2() noexcept;
+    void swapScenes() noexcept;
 
     // Exact AN1x Front-Panel Switch IDs mapped to hardware (Port 6 col, 0x680000 bit)
     enum class SwitchId : uint8_t {
@@ -176,7 +191,10 @@ private:
     uint8_t                  switchCol_ = 0;
     uint8_t                  adcMuxSel_ = 0;
     std::array<uint16_t, 16> adcValues_{};
-    std::vector<uint8_t>     midiOutFifo_;
+    static constexpr size_t kMidiOutCap = 8192;
+    std::array<uint8_t, kMidiOutCap> midiOutRing_{};
+    size_t midiOutHead_ = 0;
+    size_t midiOutTail_ = 0;
 
     double cpuCycleAccum_ = 0.0;
     double hostSr_        = 48000.0;

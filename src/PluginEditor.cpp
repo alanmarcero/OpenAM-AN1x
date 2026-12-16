@@ -1501,17 +1501,321 @@ void An1xPanel::paint(juce::Graphics& g) {
     drawSignalSchematic(g, schematicRect_, activeGroup);
 }
 
+void An1xPanel::setScrollWheelEnabled(bool enabled) {
+    masterSlider_.setScrollWheelEnabled(enabled);
+    for (auto& k : knobs_) k.setScrollWheelEnabled(enabled);
+}
+
+void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
+    if (!onHoverInfo) return;
+    if (!entered) {
+        onHoverInfo({}, {}, -1, false, false, {});
+        return;
+    }
+    if (comp == &masterSlider_) {
+        const juce::String id("master_volume");
+        onHoverInfo("Master Volume", juce::String(juce::roundToInt(masterSlider_.getValue() * 100.0)) + "%",
+                    processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
+                    processor_.midiCc().isLearning(id),
+                    "Master output level (double-click reset, Shift fine, right-click for Lock/CC)");
+        return;
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (comp == &knobs_[static_cast<size_t>(i)]) {
+            const juce::String id = "knob_" + juce::String(i + 1);
+            onHoverInfo("Control Knob " + juce::String(i + 1),
+                        juce::String(juce::roundToInt(knobs_[static_cast<size_t>(i)].getValue() * 100.0)) + "%",
+                        processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
+                        processor_.midiCc().isLearning(id),
+                        "AN1x Control Matrix 10-bit ADC knob (double-click reset, right-click for Lock/CC)");
+            return;
+        }
+    }
+}
+
+void An1xPanel::openSliderContextMenu(juce::Component* comp) {
+    if (comp == &masterSlider_) {
+        processor_.midiCc().showMenu("master_volume", masterSlider_);
+        return;
+    }
+    for (int i = 0; i < 8; ++i) {
+        if (comp == &knobs_[static_cast<size_t>(i)]) {
+            processor_.midiCc().showMenu("knob_" + juce::String(i + 1), knobs_[static_cast<size_t>(i)]);
+            return;
+        }
+    }
+}
+
 } // namespace an1xui
 
+namespace {
+
+// Phase 3 Interactive AN1x Deep Editor Overlay:
+// 4-Track Free EG curve canvas, 16-Slot Control Matrix, 16-Step Sequencer pitch grid,
+// Scene 1->2 Copy / Scene 1<->2 Swap, Expanded 20-Voice Polyphony, and AN Link HW MIDI Out.
+class An1xDeepEditorOverlay final : public juce::Component {
+public:
+    An1xDeepEditorOverlay(OpenAN1xProcessor& proc, std::function<void()> onClose)
+        : proc_(proc), onClose_(std::move(onClose)) {
+        setTitle("AN1x Visual Editor");
+        closeBtn_.setButtonText("Close");
+        closeBtn_.onClick = [this]() { setVisible(false); if (onClose_) onClose_(); };
+        addAndMakeVisible(closeBtn_);
+
+        copySceneBtn_.setButtonText("Copy Scene 1 -> 2");
+        copySceneBtn_.onClick = [this]() { proc_.copyScene1To2(); repaint(); };
+        addAndMakeVisible(copySceneBtn_);
+
+        swapSceneBtn_.setButtonText("Swap Scene 1 <-> 2");
+        swapSceneBtn_.onClick = [this]() { proc_.swapScenes(); repaint(); };
+        addAndMakeVisible(swapSceneBtn_);
+
+        expPolyBtn_.setButtonText("20-Voice Expanded Poly");
+        expPolyBtn_.setToggleState(proc_.isExpandedPolyphony(), juce::dontSendNotification);
+        expPolyBtn_.onClick = [this]() { proc_.setExpandedPolyphony(expPolyBtn_.getToggleState()); };
+        addAndMakeVisible(expPolyBtn_);
+
+        midiLinkBox_.addItem("AN Link: Off", 1);
+        midiOutDevices_ = juce::MidiOutput::getAvailableDevices();
+        for (int i = 0; i < midiOutDevices_.size(); ++i)
+            midiLinkBox_.addItem("AN Link: " + midiOutDevices_[i].name, i + 2);
+        midiLinkBox_.setSelectedId(1, juce::dontSendNotification);
+        midiLinkBox_.onChange = [this]() {
+            const int idx = midiLinkBox_.getSelectedId() - 2;
+            if (idx >= 0 && idx < midiOutDevices_.size())
+                proc_.setHardwareMidiLink(midiOutDevices_[idx].identifier);
+            else
+                proc_.setHardwareMidiLink({});
+        };
+        addAndMakeVisible(midiLinkBox_);
+
+        for (int t = 0; t < 4; ++t) {
+            trackBtns_[static_cast<size_t>(t)].setButtonText("FEG Track " + juce::String(t + 1));
+            trackBtns_[static_cast<size_t>(t)].onClick = [this, t]() { activeTrack_ = t; repaint(); };
+            addAndMakeVisible(trackBtns_[static_cast<size_t>(t)]);
+        }
+    }
+
+    void paint(juce::Graphics& g) override {
+        const auto b = getLocalBounds().toFloat();
+        g.fillAll(juce::Colour(0xF4121926u));
+        g.setColour(juce::Colour(0xFF39C5BBu));
+        g.drawRoundedRectangle(b.reduced(1.5f), 6.0f, 1.5f);
+
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::FontOptions(14.5f, juce::Font::bold));
+        g.drawText("YAMAHA AN1x — FREE EG / CONTROL MATRIX / 16-STEP SEQ / AN LINK",
+                   14, 10, 560, 24, juce::Justification::centredLeft);
+
+        // 1. 4-Track Free EG Interactive Curve Canvas (drag to draw straight into AN1x SRAM!)
+        g.setColour(juce::Colour(0xFF0B111Au));
+        g.fillRoundedRectangle(fegRect_, 5.0f);
+        g.setColour(juce::Colour(0xFF28425Cu));
+        g.drawRoundedRectangle(fegRect_, 5.0f, 1.0f);
+        g.setColour(juce::Colour(0xFF8AA8C4u));
+        g.setFont(juce::FontOptions(11.0f));
+        g.drawText("4-TRACK FREE EG (Drag curve — Track " + juce::String(activeTrack_ + 1) + ")",
+                   fegRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
+
+        static constexpr uint32_t kTrackCols[4] = { 0xFF39C5BBu, 0xFFF2B441u, 0xFFE6534Bu, 0xFF63A8FFu };
+        const size_t fegBase = 0x0040u;
+        for (int t = 0; t < 4; ++t) {
+            juce::Path path;
+            for (int pt = 0; pt < 32; ++pt) {
+                const uint8_t raw = proc_.readEditBufferByte(fegBase + static_cast<size_t>(t * 64 + pt)) & 0x7Fu;
+                const float x = fegRect_.getX() + 10.0f + (fegRect_.getWidth() - 20.0f) * (float(pt) / 31.0f);
+                const float y = fegRect_.getBottom() - 10.0f - (fegRect_.getHeight() - 32.0f) * (float(raw) / 127.0f);
+                if (pt == 0) path.startNewSubPath(x, y);
+                else path.lineTo(x, y);
+            }
+            g.setColour(juce::Colour(kTrackCols[t]).withAlpha(t == activeTrack_ ? 0.95f : 0.35f));
+            g.strokePath(path, juce::PathStrokeType(t == activeTrack_ ? 2.4f : 1.2f));
+        }
+
+        // 2. 16-Step Sequencer Interactive Pitch Bar Grid
+        g.setColour(juce::Colour(0xFF0B111Au));
+        g.fillRoundedRectangle(seqRect_, 5.0f);
+        g.setColour(juce::Colour(0xFF28425Cu));
+        g.drawRoundedRectangle(seqRect_, 5.0f, 1.0f);
+        g.setColour(juce::Colour(0xFF8AA8C4u));
+        g.drawText("16-STEP SEQUENCER (Click/Drag bars to edit pitch)", seqRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
+
+        const size_t seqBase = openan1x::AN1xBoard::kStepSeqOffset - openan1x::AN1xBoard::kEditBufOffset;
+        const float colW = (seqRect_.getWidth() - 20.0f) / 16.0f;
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t raw = proc_.readEditBufferByte(seqBase + static_cast<size_t>(i)) & 0x7Fu;
+            const float norm = std::clamp(float(raw) / 127.0f, 0.05f, 1.0f);
+            const float bx = seqRect_.getX() + 10.0f + float(i) * colW + 2.0f;
+            const float maxH = seqRect_.getHeight() - 36.0f;
+            const float bh = maxH * norm;
+            g.setColour(juce::Colour(0xFF39C5BBu).withAlpha(0.85f));
+            g.fillRoundedRectangle(bx, seqRect_.getBottom() - 14.0f - bh, colW - 4.0f, bh, 2.5f);
+            g.setColour(juce::Colour(0xFF9EB4CAu));
+            g.setFont(juce::FontOptions(9.5f));
+            g.drawText(juce::String(i + 1), int(bx), int(seqRect_.getBottom() - 13.0f), int(colW - 4.0f), 12, juce::Justification::centred);
+        }
+
+        // 3. 16-Slot Control Matrix live view
+        g.setColour(juce::Colour(0xFF0B111Au));
+        g.fillRoundedRectangle(matRect_, 5.0f);
+        g.setColour(juce::Colour(0xFF28425Cu));
+        g.drawRoundedRectangle(matRect_, 5.0f, 1.0f);
+        g.setColour(juce::Colour(0xFF8AA8C4u));
+        g.setFont(juce::FontOptions(11.0f));
+        g.drawText("16-SLOT CONTROL MATRIX (SRAM Live View)", matRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
+
+        const size_t matBase = 0x0240u;
+        const float rowH = (matRect_.getHeight() - 28.0f) / 8.0f;
+        const float halfW = (matRect_.getWidth() - 20.0f) * 0.5f;
+        g.setFont(juce::FontOptions(10.0f));
+        for (int s = 0; s < 16; ++s) {
+            const int col = s / 8;
+            const int row = s % 8;
+            const uint8_t src = proc_.readEditBufferByte(matBase + static_cast<size_t>(s * 3)) & 0x7Fu;
+            const uint8_t dst = proc_.readEditBufferByte(matBase + static_cast<size_t>(s * 3 + 1)) & 0x7Fu;
+            const int dep = static_cast<int>(proc_.readEditBufferByte(matBase + static_cast<size_t>(s * 3 + 2)) & 0x7Fu) - 64;
+            const float rx = matRect_.getX() + 10.0f + float(col) * halfW;
+            const float ry = matRect_.getY() + 24.0f + float(row) * rowH;
+            g.setColour(juce::Colour(0xFFD8E4F0u));
+            g.drawText(juce::String::formatted("M%02d  Src:%02u -> Dst:%02u  (%+d)", s + 1, src, dst, dep),
+                       int(rx), int(ry), int(halfW - 6.0f), int(rowH), juce::Justification::centredLeft);
+        }
+    }
+
+    void resized() override {
+        auto r = getLocalBounds().reduced(12);
+        auto top = r.removeFromTop(28);
+        closeBtn_.setBounds(top.removeFromRight(68));
+        top.removeFromRight(8);
+        midiLinkBox_.setBounds(top.removeFromRight(175));
+        top.removeFromRight(8);
+        expPolyBtn_.setBounds(top.removeFromRight(160));
+        r.removeFromTop(8);
+
+        auto act = r.removeFromTop(26);
+        for (int t = 0; t < 4; ++t) {
+            trackBtns_[static_cast<size_t>(t)].setBounds(act.removeFromLeft(94));
+            act.removeFromLeft(4);
+        }
+        swapSceneBtn_.setBounds(act.removeFromRight(142));
+        act.removeFromRight(6);
+        copySceneBtn_.setBounds(act.removeFromRight(138));
+        r.removeFromTop(8);
+
+        auto upper = r.removeFromTop(r.getHeight() * 48 / 100);
+        fegRect_ = upper.toFloat();
+        r.removeFromTop(8);
+        seqRect_ = r.removeFromLeft(r.getWidth() * 52 / 100).toFloat();
+        r.removeFromLeft(8);
+        matRect_ = r.toFloat();
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override { editAt(e.position); }
+    void mouseDrag(const juce::MouseEvent& e) override { editAt(e.position); }
+
+private:
+    void editAt(juce::Point<float> p) {
+        if (fegRect_.contains(p)) {
+            const float fx = std::clamp((p.x - (fegRect_.getX() + 10.0f)) / std::max(1.0f, fegRect_.getWidth() - 20.0f), 0.0f, 1.0f);
+            const float fy = std::clamp((fegRect_.getBottom() - 10.0f - p.y) / std::max(1.0f, fegRect_.getHeight() - 32.0f), 0.0f, 1.0f);
+            const int pt = std::clamp(juce::roundToInt(fx * 31.0f), 0, 31);
+            const uint8_t val = static_cast<uint8_t>(std::clamp(juce::roundToInt(fy * 127.0f), 0, 127));
+            proc_.writeEditBufferByte(0x0040u + static_cast<size_t>(activeTrack_ * 64 + pt), val);
+            repaint();
+            return;
+        }
+        if (seqRect_.contains(p)) {
+            const float fx = std::clamp((p.x - (seqRect_.getX() + 10.0f)) / std::max(1.0f, seqRect_.getWidth() - 20.0f), 0.0f, 0.999f);
+            const float fy = std::clamp((seqRect_.getBottom() - 14.0f - p.y) / std::max(1.0f, seqRect_.getHeight() - 36.0f), 0.0f, 1.0f);
+            const int step = std::clamp(static_cast<int>(fx * 16.0f), 0, 15);
+            const uint8_t note = static_cast<uint8_t>(std::clamp(juce::roundToInt(fy * 96.0f + 24.0f), 24, 108));
+            const size_t seqBase = openan1x::AN1xBoard::kStepSeqOffset - openan1x::AN1xBoard::kEditBufOffset;
+            proc_.writeEditBufferByte(seqBase + static_cast<size_t>(step), note);
+            repaint();
+        }
+    }
+
+    OpenAN1xProcessor& proc_;
+    std::function<void()> onClose_;
+    juce::TextButton closeBtn_, copySceneBtn_, swapSceneBtn_;
+    juce::ToggleButton expPolyBtn_;
+    juce::ComboBox midiLinkBox_;
+    juce::Array<juce::MidiDeviceInfo> midiOutDevices_;
+    std::array<juce::TextButton, 4> trackBtns_;
+    int activeTrack_ = 0;
+    juce::Rectangle<float> fegRect_, seqRect_, matRect_;
+};
+
+} // namespace
+
 // -----------------------------------------------------------------------------
-// OpenAN1xEditor (Aspect-Ratio-Locked Resizable VST3 / AU / Standalone Wrapper)
+// OpenAN1xEditor (Aspect-Ratio-Locked Resizable VST3 / AU / CLAP / Standalone)
 // -----------------------------------------------------------------------------
 
 OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     : AudioProcessorEditor(&proc),
       processor_(proc),
       panel_(proc) {
+    setTitle("OpenAM-AN1x");
+    setDescription("Hardware-Level Yamaha AN1x Virtual Analog Synthesizer Emulator");
+
     addAndMakeVisible(panel_);
+    addAndMakeVisible(hoverBar_);
+
+    suite::SuiteToolbar::Callbacks tb;
+    tb.onOpenBrowser = [this]() { togglePatchBrowserOverlay(); };
+    tb.onPrevPatch = [this]() {
+        const int cur = processor_.getCurrentProgram();
+        processor_.setCurrentProgram((cur + 127) % 128);
+    };
+    tb.onNextPatch = [this]() {
+        const int cur = processor_.getCurrentProgram();
+        processor_.setCurrentProgram((cur + 1) % 128);
+    };
+    tb.onUndo = [this]() { processor_.performUndo(); };
+    tb.onRedo = [this]() { processor_.performRedo(); };
+    tb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
+    tb.onCopyAb = [this]() { processor_.copyActiveAbSlot(); };
+    tb.onPanic = [this]() { processor_.sendAllNotesOff(); };
+    tb.onMasterVolumeChanged = [this](float db) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.masterVolumeDb = db;
+        processor_.applyExtendedSettings(s);
+    };
+    tb.onLimiterModeChanged = [this](int mode) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.limiterMode = mode;
+        processor_.applyExtendedSettings(s);
+    };
+    tb.onMasterLockToggled = [this](bool locked) {
+        auto s = processor_.getExtendedSettings();
+        s.rt.lockMasterSection = locked;
+        processor_.applyExtendedSettings(s);
+    };
+    tb.onTogglePostFx = [this]() { toggleDeepEditorOverlay(); };
+    tb.onZoomSelected = [this](float sc) {
+        const float eff = (sc <= 0.0f) ? 1.0f : std::clamp(sc, 0.65f, 1.50f);
+        setSize(int(std::lround(double(kWidth) * double(eff))),
+                int(std::lround(double(kHeight) * double(eff))));
+    };
+    tb.onOpenSettings = [this]() { toggleExtendedSettingsOverlay(); };
+    tb.onRenderWav = [this]() { return processor_.renderPreviewWav(); };
+    tb.onRenderMidi = [this]() { return processor_.renderStepSeqMidiClip(); };
+
+    suiteToolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(tb), true, true, false);
+    addAndMakeVisible(*suiteToolbar_);
+
+    panel_.onHoverInfo = [this](const juce::String& name, const juce::String& val,
+                                int cc, bool locked, bool learning, const juce::String& desc) {
+        if (name.isEmpty()) hoverBar_.clearInfo();
+        else hoverBar_.setInfo(name, val, cc, locked, learning, desc);
+    };
+    panel_.onScaleRequest = [this](float scale) {
+        setSize(int(std::lround(double(kWidth) * double(scale))),
+                int(std::lround(double(kHeight) * double(scale))));
+    };
+
+    applyUiPreferences(processor_.getExtendedSettings());
 
     setResizable(true, true);
     getConstrainer()->setFixedAspectRatio(double(kWidth) / double(kHeight));
@@ -1519,19 +1823,35 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
                     int(std::lround(double(kHeight) * 0.65)),
                     int(std::lround(double(kWidth) * 1.50)),
                     int(std::lround(double(kHeight) * 1.50)));
-    setSize(kWidth, kHeight);
-    setWantsKeyboardFocus(true);
 
-    panel_.onScaleRequest = [this](float scale) {
-        setSize(int(std::lround(double(kWidth) * double(scale))),
-                int(std::lround(double(kHeight) * double(scale))));
-    };
+    const int savedW = processor_.savedEditorWidth();
+    const int savedH = processor_.savedEditorHeight();
+    if (savedW >= int(kWidth * 0.65) && savedH >= int(kHeight * 0.65))
+        setSize(savedW, savedH);
+    else
+        setSize(kWidth, kHeight);
 
     startTimerHz(30);
 }
 
 OpenAN1xEditor::~OpenAN1xEditor() {
     stopTimer();
+}
+
+void OpenAN1xEditor::applyUiPreferences(const suite::ExtendedSettings& s) {
+    uiTheme_ = s.theme;
+    qwertyEnabled_ = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone) || s.qwertyCaptureEnabled;
+    showHoverBar_ = s.hoverBarEnabled;
+    setWantsKeyboardFocus(qwertyEnabled_);
+    panel_.setScrollWheelEnabled(s.scrollWheelEnabled);
+
+    const auto th = suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu));
+    if (suiteToolbar_) suiteToolbar_->setTheme(th);
+    hoverBar_.setTheme(th);
+    hoverBar_.setVisible(showHoverBar_);
+    if (patchBrowser_) patchBrowser_->setTheme(th);
+    if (settingsDialog_) settingsDialog_->setTheme(th);
+    resized();
 }
 
 void OpenAN1xEditor::paint(juce::Graphics& g) {
@@ -1553,31 +1873,229 @@ void OpenAN1xEditor::paintOverChildren(juce::Graphics& g) {
     g.drawRoundedRectangle(pill, 8.0f, 1.5f);
     g.setColour(juce::Colours::white);
     g.setFont(an1xui::fontSemiCondensed(16.0f));
-    g.drawFittedText("DROP YAMAHA AN1x ROM (.BIN / .ZIP) OR .SYX",
+    g.drawFittedText("DROP YAMAHA AN1x ROM (.BIN / .ZIP), .SYX, OR .AN1",
                      pill.reduced(14.0f, 8.0f).toNearestInt(), juce::Justification::centred, 1);
 }
 
 void OpenAN1xEditor::resized() {
     const auto b = getLocalBounds();
-    panel_.setBounds(0, 0, kWidth, kHeight);
-    const float sx = float(b.getWidth()) / float(kWidth);
-    const float sy = float(b.getHeight()) / float(kHeight);
-    const float s  = std::min(sx, sy);
-    const float ox = (float(b.getWidth())  - float(kWidth)  * s) * 0.5f;
-    const float oy = (float(b.getHeight()) - float(kHeight) * s) * 0.5f;
+    if (b.getWidth() >= int(kWidth * 0.65) && b.getHeight() >= int(kHeight * 0.65))
+        processor_.setSavedEditorSize(b.getWidth(), b.getHeight());
+
+    const int topH = kToolbarH;
+    const int botH = showHoverBar_ ? kHoverH : 0;
+    if (suiteToolbar_) suiteToolbar_->setBounds(0, 0, b.getWidth(), topH);
+    if (showHoverBar_) hoverBar_.setBounds(0, b.getHeight() - botH, b.getWidth(), botH);
+
+    const int availH = std::max(100, b.getHeight() - topH - botH);
+    const int pW = an1xui::An1xPanel::kWidth;
+    const int pH = an1xui::An1xPanel::kHeight;
+    panel_.setBounds(0, 0, pW, pH);
+    const float sx = float(b.getWidth()) / float(pW);
+    const float sy = float(availH) / float(pH);
+    const float s = std::min(sx, sy);
+    const float ox = (float(b.getWidth()) - float(pW) * s) * 0.5f;
+    const float oy = float(topH) + (float(availH) - float(pH) * s) * 0.5f;
     panel_.setTransform(juce::AffineTransform::scale(s).translated(ox, oy));
     panel_.setCurrentScale(s);
-    if (resizableCorner != nullptr) {
+
+    const auto overlayBounds = juce::Rectangle<int>(0, topH, b.getWidth(), availH).reduced(14, 10);
+    if (patchBrowser_) patchBrowser_->setBounds(overlayBounds);
+    if (settingsDialog_) settingsDialog_->setBounds(overlayBounds);
+    if (deepEditor_) deepEditor_->setBounds(overlayBounds);
+
+    if (resizableCorner != nullptr)
         resizableCorner->setBounds(b.getWidth() - 14, b.getHeight() - 14, 14, 14);
-    }
 }
 
 void OpenAN1xEditor::syncFromProcessor() {
     panel_.syncFromProcessor();
+    if (!suiteToolbar_) return;
+    const auto st = processor_.getUiSnapshot();
+    const auto& ext = processor_.getExtendedSettings();
+    const auto label = st.romLoaded
+        ? juce::String::formatted("%03d %s", st.currentVoice + 1, st.currentVoiceName.toRawUTF8())
+        : juce::String("AN1x Standby");
+    suiteToolbar_->setPatchDisplay(label, processor_.isPatchDirty());
+    suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
+    suiteToolbar_->setAbState(processor_.abActiveSlot());
+    suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
+    int voices = 0;
+    for (float lvl : st.voiceLevels) if (lvl > 0.01f) ++voices;
+    suiteToolbar_->updateTelemetry(st.peakL, st.peakR, st.limiterGrDb, st.clipped, voices, st.cpuLoadPct);
 }
 
 void OpenAN1xEditor::timerCallback() {
     syncFromProcessor();
+}
+
+void OpenAN1xEditor::setBrowserOverlayVisible(bool show) {
+    if (show && (patchBrowser_ == nullptr || !patchBrowser_->isVisible()))
+        togglePatchBrowserOverlay();
+    else if (!show && patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        togglePatchBrowserOverlay();
+}
+
+void OpenAN1xEditor::setSettingsOverlayVisible(bool show) {
+    if (show && (settingsDialog_ == nullptr || !settingsDialog_->isVisible()))
+        toggleExtendedSettingsOverlay();
+    else if (!show && settingsDialog_ != nullptr && settingsDialog_->isVisible())
+        toggleExtendedSettingsOverlay();
+}
+
+void OpenAN1xEditor::toggleDeepEditorOverlay() {
+    if (patchBrowser_) patchBrowser_->setVisible(false);
+    if (settingsDialog_) settingsDialog_->setVisible(false);
+    if (deepEditor_ == nullptr) {
+        deepEditor_ = std::make_unique<An1xDeepEditorOverlay>(processor_, [this]() {
+            if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
+            resized();
+        });
+        addChildComponent(*deepEditor_);
+    }
+    const bool show = !deepEditor_->isVisible();
+    deepEditor_->setVisible(show);
+    if (suiteToolbar_) suiteToolbar_->setPostFxActive(show);
+    if (show) deepEditor_->toFront(true);
+    resized();
+}
+
+void OpenAN1xEditor::togglePatchBrowserOverlay() {
+    if (settingsDialog_) settingsDialog_->setVisible(false);
+    if (deepEditor_) {
+        deepEditor_->setVisible(false);
+        if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
+    }
+    if (patchBrowser_ == nullptr) {
+        suite::PatchBrowserComponent::Callbacks cb;
+        cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); syncFromProcessor(); };
+        cb.onAutoAudition = [this]() {
+            processor_.triggerAuditionChord(true);
+            juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAN1xEditor>(this)]() {
+                if (safe != nullptr) safe->processor_.triggerAuditionChord(false);
+            });
+        };
+        cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {
+            processor_.saveCurrentPatchToUserBank(name, bankId);
+            if (patchBrowser_) patchBrowser_->reload();
+        };
+        cb.onSavePatchAs = cb.onSavePatch;
+        cb.onRevertPatch = [this]() { processor_.revertToSavedPatch(); syncFromProcessor(); };
+        cb.onInitPatch = [this]() { processor_.initPatch(); syncFromProcessor(); };
+        cb.onMutatePatch = [this](float amt) { processor_.mutateCurrentPatch(amt); syncFromProcessor(); };
+        cb.onCopyPatch = [this]() { processor_.copyPatchToClipboard(); };
+        cb.onPastePatch = [this]() { processor_.pastePatchFromClipboard(); syncFromProcessor(); };
+        cb.onImportFiles = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>(
+                "Import Yamaha AN1x .an1 / .syx / Patch Pack", juce::File(), "*.an1;*.syx;*.an1xpatch;*.zip");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::canSelectMultipleItems,
+                [this](const juce::FileChooser& fc) {
+                    for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
+                    if (patchBrowser_) patchBrowser_->reload();
+                });
+        };
+        cb.onExportSyx = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Export AN1x Voice Bulk Dump (.syx)", juce::File(), "*.syx");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto dest = fc.getResult();
+                    if (dest != juce::File()) processor_.exportCurrentVoiceSysex(dest);
+                });
+        };
+        cb.onExportZip = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Export AN1x Patch Pack (.zip)", juce::File(), "*.zip");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto dest = fc.getResult();
+                    if (dest != juce::File()) processor_.exportPatchPackZip(dest);
+                });
+        };
+        cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onRenameUserBank = [this](const juce::String& id, const juce::String& n) { processor_.renameUserPatchBank(id, n); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onClose = [this]() { resized(); };
+
+        patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
+        patchBrowser_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
+        addChildComponent(*patchBrowser_);
+    }
+    const bool show = !patchBrowser_->isVisible();
+    if (show) {
+        processor_.rebuildPatchManagerBanks();
+        patchBrowser_->reload();
+    }
+    patchBrowser_->setVisible(show);
+    if (show) patchBrowser_->toFront(true);
+    resized();
+}
+
+void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
+    if (patchBrowser_) patchBrowser_->setVisible(false);
+    if (deepEditor_) {
+        deepEditor_->setVisible(false);
+        if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
+    }
+    if (settingsDialog_ == nullptr) {
+        suite::ExtendedSettingsDialog::Callbacks cb;
+        cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
+            processor_.applyExtendedSettings(s);
+            applyUiPreferences(s);
+        };
+        cb.onSaveCcProfile = [this](const juce::File& f) { processor_.midiCc().saveProfile(f); };
+        cb.onLoadCcProfile = [this](const juce::File& f) { processor_.midiCc().loadProfile(f); };
+        cb.onSaveDefaults = [this]() { processor_.getExtendedSettings().saveDefaults("OpenAM-AN1x"); };
+        cb.onClose = [this]() { resized(); };
+
+        auto hwInfo = processor_.buildHardwareRomInfo();
+        hwInfo.onBrowseRom = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Select Yamaha AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto f = fc.getResult();
+                    if (f.existsAsFile()) processor_.loadRomFromFile(f, true);
+                });
+        };
+        hwInfo.onBackupNvram = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Backup AN1x SRAM (.bin)", juce::File(), "*.bin");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto f = fc.getResult();
+                    if (f != juce::File()) processor_.exportSramBackup(f);
+                });
+        };
+        hwInfo.onRestoreNvram = [this]() {
+            fileChooser_ = std::make_unique<juce::FileChooser>("Restore AN1x SRAM (.bin)", juce::File(), "*.bin");
+            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [this](const juce::FileChooser& fc) {
+                    const auto f = fc.getResult();
+                    if (f.existsAsFile()) processor_.importSramBackup(f);
+                });
+        };
+
+        settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
+            processor_.getExtendedSettings(), &processor_.midiCc(), &processor_.mtsClient(),
+            hwInfo, std::move(cb), "OpenAM-AN1x");
+        settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
+        addChildComponent(*settingsDialog_);
+    }
+    const bool show = !settingsDialog_->isVisible();
+    settingsDialog_->setVisible(show);
+    if (show) settingsDialog_->toFront(true);
+    resized();
+}
+
+bool OpenAN1xEditor::keyPressed(const juce::KeyPress& key) {
+    if (key == juce::KeyPress::escapeKey) {
+        processor_.sendAllNotesOff();
+        return true;
+    }
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
+        if (key.getModifiers().isShiftDown()) return processor_.performRedo();
+        return processor_.performUndo();
+    }
+    return false;
 }
 
 OpenAN1xEditor::DroppedFilePlan OpenAN1xEditor::classifyDroppedFiles(const juce::StringArray& files) {
@@ -1588,7 +2106,7 @@ OpenAN1xEditor::DroppedFilePlan OpenAN1xEditor::classifyDroppedFiles(const juce:
             plan.romFiles.add(f);
             continue;
         }
-        if (file.hasFileExtension(".syx")) {
+        if (file.hasFileExtension(".syx;.an1")) {
             plan.sysexFiles.add(f);
         }
     }
@@ -1603,15 +2121,15 @@ bool OpenAN1xEditor::isInterestedInFileDrag(const juce::StringArray& files) {
 void OpenAN1xEditor::filesDropped(const juce::StringArray& files, int, int) {
     dragOver_ = false;
     const auto plan = classifyDroppedFiles(files);
-    for (const auto& f : plan.romFiles) {
+    for (const auto& f : plan.romFiles)
         processor_.loadRomFromFile(juce::File(f), true);
-    }
     for (const auto& f : plan.sysexFiles) {
-        processor_.loadSysexFromFile(juce::File(f));
+        const juce::File file(f);
+        if (file.hasFileExtension(".an1")) processor_.loadAn1File(file);
+        else processor_.loadSysexFromFile(file);
     }
-    if (!plan.romFiles.isEmpty() || !plan.sysexFiles.isEmpty()) {
+    if (!plan.romFiles.isEmpty() || !plan.sysexFiles.isEmpty())
         panel_.clearPreviewOverride();
-    }
     syncFromProcessor();
     repaint();
 }
