@@ -497,9 +497,25 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
     {
         auto suppress = lastSession_.suppressMarkingDirty();
 
+        bool prevLock = false;
+        float prevMasterDb = 0.0f;
+        int prevLimiterMode = 0;
+        float prevCeilingDb = -0.3f;
+        {
+            std::lock_guard<std::mutex> lock(boardMutex_);
+            prevLock = extSettings_.rt.lockMasterSection;
+            prevMasterDb = extSettings_.rt.masterVolumeDb;
+            prevLimiterMode = extSettings_.rt.limiterMode;
+            prevCeilingDb = extSettings_.rt.limiterCeilingDb;
+        }
+        auto* masterVolParam = apvts.getParameter("master_volume");
+        const float prevMasterVolNorm = masterVolParam != nullptr ? masterVolParam->getValue() : 0.8f;
+
         auto paramsTree = root.getChildWithName(apvts.state.getType());
         if (paramsTree.isValid())
             apvts.replaceState(paramsTree);
+        if (prevLock && masterVolParam != nullptr)
+            masterVolParam->setValueNotifyingHost(prevMasterVolNorm);
 
         const juce::String savedRom = root.getProperty("romPath").toString();
         bool needLoad = false;
@@ -555,6 +571,12 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
                 if (auto extXml = extTree.createXml()) {
                     suite::ExtendedSettings restored;
                     restored.fromXml(extXml.get());
+                    if (prevLock) {
+                        restored.rt.lockMasterSection = true;
+                        restored.rt.masterVolumeDb = prevMasterDb;
+                        restored.rt.limiterMode = prevLimiterMode;
+                        restored.rt.limiterCeilingDb = prevCeilingDb;
+                    }
                     extSettings_ = restored;
                     rtSettings_.publish(extSettings_.rt);
                 }
@@ -1482,6 +1504,8 @@ juce::File OpenAN1xProcessor::renderPreviewWav() {
     auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("OpenAM-AN1x");
     dir.createDirectory();
     auto file = dir.getNonexistentChildFile("OpenAM-AN1x-preview", ".wav", false);
+    if (file.existsAsFile())
+        file.deleteFile();
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::OutputStream> os(file.createOutputStream());
     if (!os) return {};
