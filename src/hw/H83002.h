@@ -102,7 +102,7 @@ public:
         fastRamSize_ = ramSize;
     }
     int  step(); // Execute one instruction (or take interrupt), return cycles consumed
-    void runCycles(int cycles);
+    int  runCycles(int cycles); // Execute at least `cycles` ticks; returns actual cycles executed
 
     // Feed an incoming MIDI byte into SCI1 RX FIFO
     void pushSci1RxByte(uint8_t byte);
