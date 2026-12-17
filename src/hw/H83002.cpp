@@ -146,7 +146,9 @@ uint8_t H83002::memRead8(uint32_t addr) {
     if (addr >= 0xFFFF60u) {
         return sfrRead8(uint8_t(addr & 0xFFu));
     }
-    return bus_.read8(addr);
+    const uint8_t v = bus_.read8(addr);
+    refreshIrq4();
+    return v;
 }
 
 void H83002::memWrite8(uint32_t addr, uint8_t val) {
@@ -162,6 +164,7 @@ void H83002::memWrite8(uint32_t addr, uint8_t val) {
         return;
     }
     bus_.write8(addr, val);
+    refreshIrq4();
 }
 
 uint16_t H83002::memRead16(uint32_t addr) {
@@ -180,7 +183,9 @@ uint16_t H83002::memRead16(uint32_t addr) {
     if (addr >= 0xFFFF60u) {
         return sfrRead16(uint8_t(addr & 0xFFu));
     }
-    return bus_.read16(addr);
+    const uint16_t v = bus_.read16(addr);
+    refreshIrq4();
+    return v;
 }
 
 void H83002::memWrite16(uint32_t addr, uint16_t val) {
@@ -202,6 +207,7 @@ void H83002::memWrite16(uint32_t addr, uint16_t val) {
         return;
     }
     bus_.write16(addr, val);
+    refreshIrq4();
 }
 
 uint32_t H83002::memRead32(uint32_t addr) {
@@ -346,6 +352,7 @@ void H83002::sfrWrite8(uint8_t off, uint8_t val) {
         case 0xC7: case 0xCB: case 0xCF: case 0xD2: case 0xD3: case 0xD6:
             sfr_[off] = val;
             bus_.onPortWrite(off, val, prev);
+            refreshIrq4();
             return;
 
         // A/D Control/Status (0xFFE8)
@@ -456,12 +463,20 @@ void H83002::tickPeripherals(int cycles) {
         uint8_t tcr = sfr_[kItuTcr[ch]];
         int tpsc = tcr & 0x07;
         // Prescaler dividers: 0=/1, 1=/2, 2=/4, 3=/8; external TCLKA..D (4..7) = PKS shift clock (~31.25 kHz -> /512)
-        static constexpr int kDiv[8] = { 1, 2, 4, 8, 512, 512, 512, 512 };
-        int div = kDiv[tpsc];
-
-        int totalSub = int(ituSub_[ch]) + cycles;
-        int ticks = totalSub / div;
-        ituSub_[ch] = uint16_t(totalSub % div);
+        static constexpr uint8_t kShift[8] = { 0, 1, 2, 3, 9, 9, 9, 9 };
+        const uint8_t sh = kShift[tpsc];
+        const int totalSub = int(ituSub_[ch]) + cycles;
+        if (sh == 0) {
+            ituSub_[ch] = 0;
+        } else {
+            const int div = 1 << sh;
+            if (totalSub < div) {
+                ituSub_[ch] = uint16_t(totalSub);
+                continue;
+            }
+            ituSub_[ch] = uint16_t(totalSub & (div - 1));
+        }
+        const int ticks = totalSub >> sh;
         if (ticks <= 0) continue;
 
         uint8_t cclr = (tcr >> 5) & 0x03;
@@ -528,7 +543,7 @@ void H83002::tickPeripherals(int cycles) {
     }
 
     // 3. External IRQ4 edge detection (if ISCR bit 4 == 1)
-    bool irq4Now = bus_.isIrq4Asserted();
+    bool irq4Now = readIrq4();
     if ((sfr_[0xF4] & 0x10u) != 0) {
         if (irq4Now && !prevIrq4_) {
             sfr_[0xF6] |= 0x10u;
@@ -563,6 +578,19 @@ void H83002::takeInterrupt(int vec) {
 }
 
 bool H83002::checkInterrupts() {
+    if (!canAcceptPriority(1)) return false;
+    const uint8_t ituPend = ((sfr_[0x66] & sfr_[0x67]) | (sfr_[0x70] & sfr_[0x71]) |
+                             (sfr_[0x7A] & sfr_[0x7B]) | (sfr_[0x84] & sfr_[0x85]) |
+                             (sfr_[0x94] & sfr_[0x95])) & 0x07u;
+    const uint8_t scr1q = sfr_[0xBA], ssr1q = sfr_[0xBC];
+    const bool sciPend = ((scr1q & 0x40u) && (ssr1q & 0x78u)) || (((scr1q & ssr1q) & 0x84u) != 0);
+    const bool adiPend = (sfr_[0xE8] & 0xC0u) == 0xC0u;
+    if (!ituPend && !sciPend && !adiPend) {
+        if ((sfr_[0xF5] & 0x10u) == 0) return false;
+        const bool i4p = ((sfr_[0xF4] & 0x10u) == 0) ? readIrq4() : ((sfr_[0xF6] & 0x10u) != 0);
+        if (!i4p) return false;
+    }
+
     uint8_t ipra = sfr_[0xF8];
     uint8_t iprb = sfr_[0xF9];
 
@@ -573,7 +601,7 @@ bool H83002::checkInterrupts() {
         // IRQ4 (IPRA bit 4)
         int pIrq4 = (ipra & 0x10u) ? 1 : 0;
         if (pIrq4 == pass && (sfr_[0xF5] & 0x10u)) {
-            bool pending = ((sfr_[0xF4] & 0x10u) == 0) ? bus_.isIrq4Asserted() : ((sfr_[0xF6] & 0x10u) != 0);
+            bool pending = ((sfr_[0xF4] & 0x10u) == 0) ? readIrq4() : ((sfr_[0xF6] & 0x10u) != 0);
             if (pending) {
                 if ((sfr_[0xF4] & 0x10u) != 0) sfr_[0xF6] &= ~0x10u;
                 takeInterrupt(kVecIrq4);
@@ -793,10 +821,13 @@ void H83002::execBitMemOp(uint32_t addr, uint8_t b2, uint8_t b3) {
 // -----------------------------------------------------------------------------
 
 int H83002::runCycles(int cycles) {
+    irq4Cached_ = bus_.isIrq4Asserted();
+    useCachedIrq4_ = true;
     int ran = 0;
     while (ran < cycles) {
         ran += step();
     }
+    useCachedIrq4_ = false;
     return ran;
 }
 
