@@ -256,6 +256,30 @@ int main(int argc, char** argv) {
         cpu.step();
         check((cpu.getCcr() & openan1x::H83002::kFlagZ) == 0 && (cpu.getCcr() & openan1x::H83002::kFlagN) != 0,
               "DIVXS.W q=0 with nonzero negative divisor keeps Z=0, N=1");
+
+        // Regression: YSS236Core fast-path clears m_ovf on class 2/3 compare when clamp != 0 (matches stepSlow)
+        Yss236Core yss;
+        std::memset(yss.prog, 0, sizeof(yss.prog));
+        // step 0: mmode=2 (w4[15:14]), clamp=1 (w3[15:14]), asel=A_NONE=3 (w3[7:6]), cmp=1 (w2[0])
+        yss.prog[0][2] = 0x0001u;
+        yss.prog[0][3] = 0x40C0u;
+        yss.prog[0][4] = 0x8000u;
+        yss.decodeAll();
+        yss.reset();
+        yss.m_ovf = true;
+        yss.pass();
+        check(!yss.m_ovf, "YSS236Core pass() clears stale m_ovf on class 2/3 cmp with clamp != 0");
+        // Verify m_ovf IS set when clamp == 0 and yRaw overflows RANGE (128.0)
+        // step 0: mmode=2, sr=1 (w4[13:7]), clamp=0, shift=1 (w3[13:12], RSCALE=2), asel=A_R=1 (w3[7:6]), cmp=1
+        yss.prog[0][2] = 0x0001u;
+        yss.prog[0][3] = 0x1040u;
+        yss.prog[0][4] = 0x8080u;
+        yss.decodeAll();
+        yss.reset();
+        yss.r[1] = 100.0;
+        yss.bank_[Yss236Core::kROff + 1] = 100.0;
+        yss.pass();
+        check(yss.m_ovf, "YSS236Core pass() still sets m_ovf on class 2/3 cmp with clamp == 0 overflow");
     }
 
     std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);

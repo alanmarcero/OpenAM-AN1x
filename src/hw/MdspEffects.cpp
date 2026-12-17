@@ -109,9 +109,10 @@ float MdspEffects::readInterp(const std::vector<float>& buf, int writeIdx, float
     const float sz = float(buf.size());
     float pos = float(writeIdx) - std::clamp(delaySamples, 0.0f, sz - 1.0f);
     if (pos < 0.0f) pos += sz;
-    int i0 = int(pos) & mask;
+    const int pi = int(pos);
+    int i0 = pi & mask;
     int i1 = (i0 + 1) & mask;
-    float frac = pos - std::floor(pos);
+    float frac = pos - float(pi);
     return buf[size_t(i0)] * (1.0f - frac) + buf[size_t(i1)] * frac;
 }
 
@@ -133,14 +134,21 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         lfoPhase_ += rateHz / float(kSampleRate);
         if (lfoPhase_ >= 1.0f) lfoPhase_ -= 1.0f;
 
-        constexpr float kSin120 = 0.86602540378443864676f;
-        const float s0 = std::sin(kTwoPi * lfoPhase_);
-        const float c0 = std::cos(kTwoPi * lfoPhase_);
-        const float s1 = -0.5f * s0 + kSin120 * c0;
-        const float s2 = -0.5f * s0 - kSin120 * c0;
+        float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
+        if (params_.variType <= 7) {
+            constexpr float kSin120 = 0.86602540378443864676f;
+            s0 = std::sin(kTwoPi * lfoPhase_);
+            if (params_.variType == 1 || params_.variType == 2 || params_.variType == 4) {
+                const float c0 = std::cos(kTwoPi * lfoPhase_);
+                s1 = -0.5f * s0 + kSin120 * c0;
+                s2 = -0.5f * s0 - kSin120 * c0;
+            }
+        }
 
-        modBufL_[size_t(modWriteIdx_)] = sigL;
-        modBufR_[size_t(modWriteIdx_)] = sigR;
+        if (params_.variType <= 4) {
+            modBufL_[size_t(modWriteIdx_)] = sigL;
+            modBufR_[size_t(modWriteIdx_)] = sigR;
+        }
 
         float fxL = sigL, fxR = sigR;
         const float msToSamp = float(kSampleRate) * 0.001f;
