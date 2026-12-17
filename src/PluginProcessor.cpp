@@ -179,6 +179,8 @@ void OpenAN1xProcessor::reset() {
             boardExp_->sendMidiMessage(aso, 3);
         }
     }
+    board_.getMdspMutable().clearAudioState();
+    if (boardExp_) boardExp_->getMdspMutable().clearAudioState();
     midiOutFramer_.reset();
     safetyLimiter_.reset();
 }

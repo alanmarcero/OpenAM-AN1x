@@ -504,7 +504,7 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
     // Track per-voice post-VCA amplitude (r[5C..60] on VOP3 #1 & #2) for 10-voice panel LEDs
     for (int chip = 0; chip < 2; ++chip) {
         if (!vop3_[chip].isRunning()) continue;
-        const auto& regs = vop3_[chip].core.r;
+        const double* regs = vop3_[chip].core.bank_ + Yss236Core::kROff;
         for (int v = 0; v < 5; ++v) {
             float lvl = std::clamp(float(std::fabs(regs[0x5C + v])) * 0.16f, 0.0f, 1.0f);
             int idx = chip * 5 + v;

@@ -29,18 +29,10 @@ MdspEffects::MdspEffects() {
     reset();
 }
 
-void MdspEffects::reset() {
-    addrLatch_ = 0;
-    regs_.fill(0);
-    mixTable_.fill(0);
-    coefTable_.fill(0);
-    writeCount_ = 0;
-    params_ = Params{};
-
+void MdspEffects::clearAudioState() {
     std::fill(modBufL_.begin(), modBufL_.end(), 0.0f);
     std::fill(modBufR_.begin(), modBufR_.end(), 0.0f);
     modWriteIdx_ = 0;
-    lfoPhase_ = 0.0f;
     for (int i = 0; i < 4; ++i) { phaserAp_[i][0] = phaserAp_[i][1] = 0.0f; }
 
     std::fill(dlyBufL_.begin(), dlyBufL_.end(), 0.0f);
@@ -63,6 +55,17 @@ void MdspEffects::reset() {
         eqLowState_[c][0] = eqLowState_[c][1] = 0.0f;
         eqHiState_[c][0]  = eqHiState_[c][1]  = 0.0f;
     }
+}
+
+void MdspEffects::reset() {
+    addrLatch_ = 0;
+    regs_.fill(0);
+    mixTable_.fill(0);
+    coefTable_.fill(0);
+    writeCount_ = 0;
+    params_ = Params{};
+    lfoPhase_ = 0.0f;
+    clearAudioState();
     lowGainLin_ = midGainLin_ = hiGainLin_ = 1.0f;
 }
 

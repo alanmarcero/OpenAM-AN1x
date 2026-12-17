@@ -36,6 +36,7 @@ public:
 
     MdspEffects();
     void reset();
+    void clearAudioState();
 
     // H8/3002 Bus interface (0x400000..0x40003F)
     void    write8(uint32_t offset, uint8_t val);
