@@ -226,6 +226,14 @@ int main(int argc, char** argv) {
             if (!std::isfinite(oL) || !std::isfinite(oR) || std::fabs(oL) > 50.0f) ok = false;
         }
         check(ok, "MDSP stays finite and bounded when SRAM FX bytes are 0xFF");
+        fx.clearAudioState();
+        float clrPk = 0.0f;
+        for (int i = 0; i < 1024; ++i) {
+            float oL = 0.0f, oR = 0.0f;
+            fx.processSample(0.0f, 0.0f, oL, oR);
+            clrPk = std::max(clrPk, std::max(std::fabs(oL), std::fabs(oR)));
+        }
+        check(clrPk == 0.0f && fx.getParams().revLvl == 255, "MDSP clearAudioState() silences reverb/delay tails without clearing params");
         board.renderAudio(nullptr, nullptr, 0);
         board.renderAudio(nullptr, nullptr, 64);
 

@@ -111,29 +111,25 @@ public:
         F_DM_POST_R = 1u << 13,
     };
 
-    static constexpr uint16_t F_SUPER_SLOW = F_CTL | F_MEM_WRITE | F_SOUT | F_RCOPY | F_WDATA | F_CLS0 | F_CLAMP3 | F_DM_PREV;
+    static constexpr uint16_t F_SUPER_SLOW = F_MEM_WRITE | F_WDATA | F_CLS0 | F_CLAMP3 | F_DM_PREV;
+    static constexpr double kAScale[5] = { 0.0, 1.0, -1.0, 1.0 / 32768.0, -1.0 / 32768.0 };
+    static constexpr double kClipLo[2] = { -RANGE, 0.0 };
+    static constexpr double kClipHi[2] = { RANGE, RANGE - 1.0 / 256.0 };
 
-    struct alignas(32) FastOp {
-        double   aScale    = 0.0;
-        double   rscale    = 1.0;
-        double   clipLo    = -RANGE;
-        double   clipHi    = RANGE - 1.0 / 256.0;
-        uint16_t gOff      = kZeroOff;
-        uint16_t m2Off     = kZeroOff;
-        uint16_t aOff      = kZeroOff;
-        uint16_t dmSrcOff  = kZeroOff;
-        uint16_t dmSink    = kMSink;
-        uint16_t tSink     = kTSink;
-        uint16_t flags     = F_CLS0;
-        uint8_t  drSink    = kRSink;
-        uint8_t  sr        = 0;
-        uint8_t  sm        = 0;
-        uint8_t  clamp     = 0;
-        uint8_t  cmp       = 0;
-        uint8_t  setOvf    = 0;
-        uint8_t  hasSr     = 0;
-        uint8_t  pad[6]    = {};
+    struct alignas(16) FastOp {
+        uint16_t gOff     = kZeroOff;
+        uint16_t m2Off    = kZeroOff;
+        uint16_t aOff     = kZeroOff;
+        uint16_t dmSrcOff = kZeroOff;
+        uint16_t flags    = F_CLS0;
+        uint8_t  dmSink   = uint8_t(kMSink);
+        uint8_t  tSink    = uint8_t(kTSink);
+        uint8_t  drSink   = uint8_t(kRSink);
+        uint8_t  sr       = 0;
+        uint8_t  smShift  = 0; // [5:0]=sm, [7:6]=shift
+        uint8_t  pack     = 0; // [2:0]=aScaleIdx, [4:3]=clamp, [5]=cmp, [6]=setOvf
     };
+    static_assert(sizeof(FastOp) == 16, "FastOp must be 16 bytes");
 
     struct BankPend { uint16_t reg = kRSink; double v = 0.0; };
 
@@ -292,18 +288,12 @@ public:
                 default: break;
             }
         }
-        fo.tSink = (!o.tw && o.tn) ? uint16_t(kTOff + o.tn) : uint16_t(kTSink);
-        fo.flags = fl;
-        fo.rscale = RSCALE[o.shift];
-        fo.clipLo = (o.clamp == 2) ? 0.0 : -RANGE;
-        fo.clipHi = (o.clamp == 0) ? RANGE : (RANGE - 1.0 / 256.0);
+        fo.tSink = (!o.tw && o.tn) ? uint8_t(kTOff + o.tn) : uint8_t(kTSink);
         fo.sr = o.sr;
-        fo.sm = o.sm;
-        fo.hasSr = (o.sr != 0) ? 1 : 0;
+        fo.smShift = uint8_t((o.sm & 0x3Fu) | ((o.shift & 3u) << 6));
         fo.drSink = o.dr ? o.dr : uint8_t(kRSink);
-        fo.clamp = o.clamp;
-        fo.cmp = o.cmp;
-        fo.setOvf = (o.mmode >= 2 && o.clamp == 0) ? 1 : 0;
+        const uint8_t setOvf = (o.mmode >= 2 && o.clamp == 0) ? 1u : 0u;
+        uint8_t aScaleIdx = 0;
         if (o.mmode == 1) {
             fo.gOff = uint16_t(kCoefOff + st);
             fo.m2Off = kLoadKOff;
@@ -317,19 +307,20 @@ public:
             }
             fo.m2Off = o.m2m ? uint16_t(kMOff + o.sm) : uint16_t(kROff + o.sr);
         }
-        const double sign = o.sub ? -1.0 : 1.0;
         switch (o.asel) {
-            case A_P: fo.aOff = kAccOff; fo.aScale = sign; break;
+            case A_P: fo.aOff = kAccOff; aScaleIdx = o.sub ? 2u : 1u; break;
             case A_R:
-                if (o.sr) { fo.aOff = uint16_t(kROff + o.sr); fo.aScale = sign; }
-                else      { fo.aOff = kAccOff; fo.aScale = sign * (1.0 / 32768.0); }
+                if (o.sr) { fo.aOff = uint16_t(kROff + o.sr); aScaleIdx = o.sub ? 2u : 1u; }
+                else      { fo.aOff = kAccOff; aScaleIdx = o.sub ? 4u : 3u; }
                 break;
             case A_M:
-                if (o.sm) { fo.aOff = uint16_t(kMOff + o.sm); fo.aScale = sign; }
-                else      { fo.aOff = kAccOff; fo.aScale = sign * (1.0 / 32768.0); }
+                if (o.sm) { fo.aOff = uint16_t(kMOff + o.sm); aScaleIdx = o.sub ? 2u : 1u; }
+                else      { fo.aOff = kAccOff; aScaleIdx = o.sub ? 4u : 3u; }
                 break;
-            default:  fo.aOff = kZeroOff; fo.aScale = 0.0; break;
+            default:  fo.aOff = kZeroOff; aScaleIdx = 0u; break;
         }
+        fo.flags = fl;
+        fo.pack = uint8_t(aScaleIdx | ((o.clamp & 3u) << 3) | ((o.cmp & 1u) << 5) | (setOvf << 6));
     }
     void decodeAll() {
         for (int st = 0; st < STEPS; ++st) decode(st);
@@ -405,9 +396,21 @@ public:
 
             const FastOp& fo = fops[st];
             const uint16_t fl = fo.flags;
+            if ((fl & F_CTL) != 0) {
+                const uint32_t qSlot = (cSlot + LAT) & 3u;
+                tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
+                const Op& o = opArr[st];
+                if (o.cskipAlu) {
+                    if (!(m_ovf || (m_flag < 0))) lskipAlu = (st & 0x100) | o.target;
+                } else {
+                    const bool run = !o.gate && (o.cskip == 6 ? m_flag > 0 : (o.cskip == 4 && m_flag < 0));
+                    if (!run) lskip = (st & 0x100) | o.target;
+                }
+                continue;
+            }
             if ((fl & F_SUPER_SLOW) == 0 && st >= lskipAlu) {
                 const uint32_t qSlot = (cSlot + LAT) & 3u;
-                if (fl & (F_MEM_READ | F_CAPTURE)) {
+                if (fl & (F_MEM_READ | F_CAPTURE | F_SOUT)) {
                     if (fl & F_MEM_READ) {
                         const Op& o = opArr[st];
                         int idxOff = (o.memop & 4) ? 1 : 0;
@@ -433,42 +436,49 @@ public:
                         }
                         dq[qSlot] = { dst, cv };
                     }
+                    if (fl & F_SOUT) {
+                        out[(st >> 5) & 15] = bk[kMOff + (fo.smShift & 0x3Fu)];
+                    }
                 }
 
+                const uint8_t sm = fo.smShift & 0x3Fu;
+                const uint8_t pk = fo.pack;
                 const double xv = bk[fo.sr];
-                lpx = lx; lhaspx = lhasx; lx = xv; lhasx = (fo.hasSr != 0);
-                lpsrc = lsrc; lsrc = bk[kMOff + fo.sm];
+                lpx = lx; lhaspx = lhasx; lx = xv; lhasx = (fo.sr != 0);
+                lpsrc = lsrc; lsrc = bk[kMOff + sm];
 
-                const double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * fo.aScale) * fo.rscale;
-                double ym = yRaw < fo.clipHi ? yRaw : fo.clipHi;
-                ym = ym > fo.clipLo ? ym : fo.clipLo;
+                const double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * kAScale[pk & 7u]) * RSCALE[fo.smShift >> 6];
+                const uint8_t cl = (pk >> 3) & 3u;
+                double ym = yRaw < kClipHi[cl != 0] ? yRaw : kClipHi[cl != 0];
+                const double cLo = kClipLo[cl == 2u];
+                ym = ym > cLo ? ym : cLo;
                 double yAcc = ym;
 #if defined(__clang__) || defined(__GNUC__)
                 if (__builtin_expect(yRaw < -RANGE || yRaw >= RANGE, 0)) {
 #else
                 if (yRaw < -RANGE || yRaw >= RANGE) {
 #endif
-                    if (fo.clamp == 0) {
+                    if (cl == 0u) {
                         const double ar = yRaw + RANGE;
-                        ym = ar - (2.0 * RANGE) * std::floor(ar * (1.0 / (2.0 * RANGE))) - RANGE;
+                        ym = ar - (2.0 * RANGE) * fastFloor(ar * (1.0 / (2.0 * RANGE))) - RANGE;
                         const double aa = yRaw + ACC;
                         yAcc = (aa >= 0.0 && aa < 2.0 * ACC)
-                            ? yRaw : (aa - (2.0 * ACC) * std::floor(aa * (1.0 / (2.0 * ACC))) - ACC);
+                            ? yRaw : (aa - (2.0 * ACC) * fastFloor(aa * (1.0 / (2.0 * ACC))) - ACC);
                     }
                 }
-                rq[qSlot] = { fo.drSink, ym };
+                rq[qSlot] = { fo.drSink, (fl & F_RCOPY) ? (lhaspx ? lpx : xv) : ym };
                 bk[kAccOff] = yAcc;
                 tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
 
                 if (fl & (F_DM_PRE_IO | F_DM_POST_R | F_TW_ALU | F_IDX)) {
                     if (fl & (F_DM_PRE_IO | F_DM_POST_R)) {
-                        bk[kClipAccOff] = clip(yAcc, DSAT);
+                        if (fl & F_DM_POST_R) bk[kClipAccOff] = clip(yAcc, DSAT);
                         dq[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
                     }
                     if (fl & F_TW_ALU) {
                         const Op& o = opArr[st];
                         const double w = (o.tfrac && o.idxw2) ? (yAcc * 16.0) : (yAcc * 256.0);
-                        const double tv = o.tfrac ? (w - std::floor(w))
+                        const double tv = o.tfrac ? (w - fastFloor(w))
                                                   : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
                         tq[qSlot] = { uint16_t(kTOff + o.tn), tv };
                     }
@@ -476,16 +486,16 @@ public:
                         n = ln;
                         const Op& o = opArr[st];
                         if (o.idxw) {
-                            if (o.wdata) queueIB(std::floor(yAcc * idxScale));
-                            else         queueI(std::floor(yAcc * idxScale));
+                            if (o.wdata) queueIB(fastFloor(yAcc * idxScale));
+                            else         queueI(fastFloor(yAcc * idxScale));
                         } else {
-                            queueI(std::floor(ym * 16.0));
+                            queueI(fastFloor(ym * 16.0));
                         }
                     }
                 }
-                if (fo.cmp) {
+                if (pk & 0x20u) {
                     m_flag = (yAcc > 0.0) - (yAcc < 0.0);
-                    if (fo.setOvf) m_ovf = (yRaw >= RANGE || yRaw < -RANGE);
+                    if (pk & 0x40u) m_ovf = (yRaw >= RANGE || yRaw < -RANGE);
                 }
                 continue;
             }
@@ -500,7 +510,6 @@ public:
         for (int i = 0; i < 4; ++i) { m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i]; }
         m_skip = lskip; m_skipAlu = lskipAlu;
         n = ln; x = lx; px = lpx; src = lsrc; psrc = lpsrc; hasx = lhasx; haspx = lhaspx;
-        std::memcpy(r, bk + kROff, sizeof(r));
         acc = bk[kAccOff];
         m_nhist = 0;
         ptr = (ptr - 1) & (RAM_WORDS - 1);
@@ -522,7 +531,7 @@ public:
     }
 
     static double dac(double v) {
-        return std::floor(std::clamp(v / 4.0, -8.0, 8.0) * 16384.0) / 16384.0;
+        return fastFloor(std::clamp(v / 4.0, -8.0, 8.0) * 16384.0) / 16384.0;
     }
 
     struct Pend { int32_t reg = -1; double v = 0.0; };
@@ -548,6 +557,7 @@ public:
     double  m_iqB_v[4]  = {};
 
 private:
+    static inline double fastFloor(double v) { if (std::fabs(v) < 4503599627370496.0) { double t = double(int64_t(v)); return t > v ? t - 1.0 : t; } return v; }
     static inline double s16(uint16_t k) { return double(int16_t(k)) * (1.0 / 32768.0); }
 
     static inline double pymod(double a, double mod) {
@@ -567,7 +577,7 @@ private:
         if (mo == 0) {
             double a = y + RANGE;
             if (a >= 0.0 && a < 2.0 * RANGE) return y;
-            return a - (2.0 * RANGE) * std::floor(a * (1.0 / (2.0 * RANGE))) - RANGE;
+            return a - (2.0 * RANGE) * fastFloor(a * (1.0 / (2.0 * RANGE))) - RANGE;
         }
         y = clip2(y, -RANGE, RANGE - 1.0 / 256.0);
         return mo == 2 ? (0.0 < y ? y : 0.0) : (mo == 3 ? std::fabs(y) : y);
@@ -577,7 +587,7 @@ private:
         if (mo != 0) return mode(y, mo);
         double a = y + ACC;
         if (a >= 0.0 && a < 2.0 * ACC) return y;
-        return a - (2.0 * ACC) * std::floor(a * (1.0 / (2.0 * ACC))) - ACC;
+        return a - (2.0 * ACC) * fastFloor(a * (1.0 / (2.0 * ACC))) - ACC;
     }
 
     inline uint32_t addr(int s, int older, bool tbl) const {
@@ -649,7 +659,7 @@ private:
     inline void tWrite(const Op& o, int st, double y) {
         if (o.tw) {
             double w = (o.tfrac && o.idxw2) ? (y * 16.0) : (y * 256.0);
-            double v = o.tfrac ? (w - std::floor(w))
+            double v = o.tfrac ? (w - fastFloor(w))
                                : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
             queueT(o.tn, v);
         } else if (o.tn) {
@@ -765,10 +775,10 @@ private:
             if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, lacc);
             if (fl & F_IDX) {
                 if (o.idxw) {
-                    if (o.wdata) queueIB(std::floor(lacc * idxScale));
-                    else         queueI(std::floor(lacc * idxScale));
+                    if (o.wdata) queueIB(fastFloor(lacc * idxScale));
+                    else         queueI(fastFloor(lacc * idxScale));
                 } else {
-                    queueI(std::floor(mode(lacc, mo) * 16.0));
+                    queueI(fastFloor(mode(lacc, mo) * 16.0));
                 }
             }
             if (fl & F_WDATA) {
@@ -801,7 +811,7 @@ private:
         double xv = bk[o.sr];
         px = x; haspx = hasx; x = xv; hasx = (o.sr != 0);
         psrc = src; src = bk[kMOff + o.sm];
-        double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * fo.aScale) * fo.rscale;
+        double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * kAScale[fo.pack & 7u]) * RSCALE[fo.smShift >> 6];
         double yMod = 0.0;
         const bool needMod = (o.dr && !o.rcopy) || o.idxw2;
         if (needMod) yMod = mode(yRaw, mo);
@@ -831,10 +841,10 @@ private:
         if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, y);
         if (fl & F_IDX) {
             if (o.idxw) {
-                if (o.wdata) queueIB(std::floor(y * idxScale));
-                else         queueI(std::floor(y * idxScale));
+                if (o.wdata) queueIB(fastFloor(y * idxScale));
+                else         queueI(fastFloor(y * idxScale));
             } else {
-                queueI(std::floor(yMod * 16.0));
+                queueI(fastFloor(yMod * 16.0));
             }
         }
 
