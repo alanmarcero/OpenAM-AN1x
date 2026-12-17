@@ -122,6 +122,25 @@ int main(int argc, char** argv) {
             (note == 69 ? "A4 (440 Hz) clean concert pitch" : "A5 (880 Hz) clean concert pitch"));
     }
     board.setEffectsEnabled(true);
+    {
+        const uint8_t on[3] = { 0x90, 84, 100 };
+        board.sendMidiMessage(on, 3);
+        double meanL = 0.0, meanR = 0.0, dcPk = 0.0;
+        for (int i = 0; i < 96000; ++i) {
+            board.stepSample48k(l, r);
+            if (i >= 72000) {
+                meanL += l; meanR += r;
+                dcPk = std::max(dcPk, std::max(double(std::fabs(l)), double(std::fabs(r))));
+            }
+        }
+        const uint8_t off[3] = { 0x80, 84, 0 };
+        board.sendMidiMessage(off, 3);
+        for (int i = 0; i < 12000; ++i) board.stepSample48k(l, r);
+        meanL = std::fabs(meanL / 24000.0);
+        meanR = std::fabs(meanR / 24000.0);
+        std::printf("  MajorBrass note 84 steady peak=%.4f |DC|=(%.5f, %.5f)\n", dcPk, meanL, meanR);
+        check(dcPk > 0.02 && std::max(meanL, meanR) < 0.005, "AN1xBoard 5 Hz DC blocker keeps PC 3 steady DC < 0.005");
+    }
 
     std::printf("\n--- 3. 10-Voice Dual-VOP3 Polyphony & Stereo MDSP FX ---\n");
     const uint8_t chord10[10] = { 48, 52, 55, 60, 64, 67, 72, 76, 79, 84 };

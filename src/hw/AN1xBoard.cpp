@@ -112,6 +112,7 @@ void AN1xBoard::reset(bool preserveNvram) {
     std::memset(histR_, 0, sizeof(histR_));
     for (int i = 0; i < 2; ++i) { reconL_[i].reset(); reconR_[i].reset(); }
     peakL_ = peakR_ = 0.0f;
+    dcX1L_ = dcY1L_ = dcX1R_ = dcY1R_ = 0.0f;
     voiceLevels_.fill(0.0f);
     scopeRing_.fill(0.0f);
     scopeWriteIdx_ = 0;
@@ -480,8 +481,17 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
     float fxL = sumL, fxR = sumR;
     mdsp_.processSample(sumL, sumR, fxL, fxR);
 
-    outL = std::clamp(fxL * masterGain_, -1.0f, 1.0f);
-    outR = std::clamp(fxR * masterGain_, -1.0f, 1.0f);
+    // Analog output AC-coupling DC blocker (~5 Hz HPF at 48 kHz; exp(-2*pi*5/48000))
+    constexpr float kDcR = 0.9993457f;
+    float dcL = fxL - dcX1L_ + kDcR * dcY1L_;
+    float dcR = fxR - dcX1R_ + kDcR * dcY1R_;
+    if (dcL > -1e-20f && dcL < 1e-20f) dcL = 0.0f;
+    if (dcR > -1e-20f && dcR < 1e-20f) dcR = 0.0f;
+    dcX1L_ = fxL; dcY1L_ = dcL;
+    dcX1R_ = fxR; dcY1R_ = dcR;
+
+    outL = std::clamp(dcL * masterGain_, -1.0f, 1.0f);
+    outR = std::clamp(dcR * masterGain_, -1.0f, 1.0f);
 
     scopeRing_[size_t(scopeWriteIdx_)] = 0.5f * (outL + outR);
     scopeWriteIdx_ = (scopeWriteIdx_ + 1) & (kScopeSize - 1);
