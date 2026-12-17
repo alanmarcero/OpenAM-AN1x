@@ -137,23 +137,28 @@ void H83002::pushSci1RxByte(uint8_t byte) {
 
 uint8_t H83002::memRead8(uint32_t addr) {
     addr &= 0x00FFFFFFu;
-    if (addr >= 0xFFFF60u) {
-        return sfrRead8(uint8_t(addr & 0xFFu));
-    }
+    if (addr < fastRomSize_) return fastRom_[addr];
+    const uint32_t ramOff = addr - fastRamBase_;
+    if (ramOff < fastRamSize_) return fastRam_[ramOff];
     if (addr >= 0xFFFD10u && addr <= 0xFFFF0Fu) {
         return internalRam_[addr - 0xFFFD10u];
+    }
+    if (addr >= 0xFFFF60u) {
+        return sfrRead8(uint8_t(addr & 0xFFu));
     }
     return bus_.read8(addr);
 }
 
 void H83002::memWrite8(uint32_t addr, uint8_t val) {
     addr &= 0x00FFFFFFu;
-    if (addr >= 0xFFFF60u) {
-        sfrWrite8(uint8_t(addr & 0xFFu), val);
-        return;
-    }
+    const uint32_t ramOff = addr - fastRamBase_;
+    if (ramOff < fastRamSize_) { fastRam_[ramOff] = val; return; }
     if (addr >= 0xFFFD10u && addr <= 0xFFFF0Fu) {
         internalRam_[addr - 0xFFFD10u] = val;
+        return;
+    }
+    if (addr >= 0xFFFF60u) {
+        sfrWrite8(uint8_t(addr & 0xFFu), val);
         return;
     }
     bus_.write8(addr, val);
@@ -161,26 +166,39 @@ void H83002::memWrite8(uint32_t addr, uint8_t val) {
 
 uint16_t H83002::memRead16(uint32_t addr) {
     addr &= 0x00FFFFFEu; // Word accesses aligned on H8/300H
-    if (addr >= 0xFFFF60u) {
-        return sfrRead16(uint8_t(addr & 0xFFu));
+    if (addr < fastRomSize_) {
+        return uint16_t((uint16_t(fastRom_[addr]) << 8) | fastRom_[addr + 1]);
+    }
+    const uint32_t ramOff = addr - fastRamBase_;
+    if (ramOff < fastRamSize_) {
+        return uint16_t((uint16_t(fastRam_[ramOff]) << 8) | fastRam_[ramOff + 1]);
     }
     if (addr >= 0xFFFD10u && addr <= 0xFFFF0Eu) {
         uint32_t off = addr - 0xFFFD10u;
         return uint16_t((uint16_t(internalRam_[off]) << 8) | internalRam_[off + 1]);
+    }
+    if (addr >= 0xFFFF60u) {
+        return sfrRead16(uint8_t(addr & 0xFFu));
     }
     return bus_.read16(addr);
 }
 
 void H83002::memWrite16(uint32_t addr, uint16_t val) {
     addr &= 0x00FFFFFEu;
-    if (addr >= 0xFFFF60u) {
-        sfrWrite16(uint8_t(addr & 0xFFu), val);
+    const uint32_t ramOff = addr - fastRamBase_;
+    if (ramOff < fastRamSize_) {
+        fastRam_[ramOff]     = uint8_t(val >> 8);
+        fastRam_[ramOff + 1] = uint8_t(val & 0xFFu);
         return;
     }
     if (addr >= 0xFFFD10u && addr <= 0xFFFF0Eu) {
         uint32_t off = addr - 0xFFFD10u;
         internalRam_[off]     = uint8_t(val >> 8);
         internalRam_[off + 1] = uint8_t(val & 0xFFu);
+        return;
+    }
+    if (addr >= 0xFFFF60u) {
+        sfrWrite16(uint8_t(addr & 0xFFu), val);
         return;
     }
     bus_.write16(addr, val);

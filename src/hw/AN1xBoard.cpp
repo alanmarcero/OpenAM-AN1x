@@ -10,6 +10,7 @@ AN1xBoard::AN1xBoard()
     : rom_(kRomSize, 0xFF),
       sram_(kSramSize, 0x00),
       cpu_(*this) {
+    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize));
     // Initialize authentic 10-bit ADC resting states (verified against AN1x ROM 0x001B92..0x003394)
     adcValues_.fill(512);
     adcValues_[int(AdcChannel::RibbonZ)]    = 0;    // Ribbon untouched
