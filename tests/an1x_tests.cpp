@@ -257,6 +257,24 @@ int main(int argc, char** argv) {
         check((cpu.getCcr() & openan1x::H83002::kFlagZ) == 0 && (cpu.getCcr() & openan1x::H83002::kFlagN) != 0,
               "DIVXS.W q=0 with nonzero negative divisor keeps Z=0, N=1");
 
+        // Regression: H83002 ITU clear-on-compare (CCLR=1/2) suppresses unreachable GRB/GRA match in the same multi-cycle step
+        auto runItuCase = [&](uint8_t cclr, uint16_t tcnt, uint16_t gra, uint16_t grb) -> uint8_t {
+            cpu.reset();
+            auto s = cpu.captureState();
+            s.pc = 0x1000; s.er[0] = 100u; s.er[1] = 7u; s.ccr = 0xC0; // DIVXS.W (~16+ cycles)
+            s.sfr[0x60] = 0x01; // TSTR: enable ITU0
+            s.sfr[0x64] = uint8_t((cclr & 3u) << 5); // TCR0: prescaler /1
+            s.sfr[0x67] = 0xF8; // TSR0: clear IMFA/IMFB/OVF
+            s.ituTcnt[0] = tcnt; s.ituGra[0] = gra; s.ituGrb[0] = grb; s.ituSub[0] = 0;
+            cpu.restoreState(s);
+            cpu.step();
+            return uint8_t(cpu.captureState().sfr[0x67] & 0x07u);
+        };
+        check(runItuCase(1, 0, 5, 10) == 0x01u, "ITU CCLR=1 (GRA=5, GRB=10) sets IMFA only, not unreachable IMFB");
+        check(runItuCase(2, 0, 10, 5) == 0x02u, "ITU CCLR=2 (GRA=10, GRB=5) sets IMFB only, not unreachable IMFA");
+        check(runItuCase(1, 3, 5, 1)  == 0x03u, "ITU CCLR=1 (TCNT=3, GRA=5, GRB=1) still sets IMFB after clearing to 0");
+        check(runItuCase(1, 0xFFFEu, 5, 10) == 0x05u, "ITU CCLR=1 wrap past 0xFFFF before GRA=5 still sets OVF and IMFA");
+
         // Regression: YSS236Core fast-path clears m_ovf on class 2/3 compare when clamp != 0 (matches stepSlow)
         Yss236Core yss;
         std::memset(yss.prog, 0, sizeof(yss.prog));

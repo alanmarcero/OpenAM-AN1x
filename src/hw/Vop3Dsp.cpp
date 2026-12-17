@@ -281,6 +281,8 @@ void Vop3Dsp::runSample() {
                 // Smooth exponential portamento toward target
                 double k = 1.0 / (1.0 + double(slew) * 0.5);
                 lfoDc_[n] += (target - lfoDc_[n]) * k;
+                if (std::abs(lfoDc_[n]) < 1.0e-24)
+                    lfoDc_[n] = 0.0;
             }
             core.lfo[n] = lfoDc_[n];
         }
