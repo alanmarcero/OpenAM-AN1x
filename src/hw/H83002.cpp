@@ -487,37 +487,35 @@ void H83002::tickPeripherals(int cycles) {
         // Compute distance to GRA, GRB, and 0x10000 wrap
         uint32_t next = cur + uint32_t(ticks);
 
-        auto hitInWindow = [&](uint32_t target) -> bool {
+        auto distTo = [&](uint32_t target) -> uint32_t {
             uint32_t dist = (target - cur) & 0xFFFFu;
-            if (dist == 0) dist = 0x10000u;
-            return dist <= uint32_t(ticks);
+            return (dist == 0) ? 0x10000u : dist;
         };
 
-        bool hitA = hitInWindow(gra);
-        bool hitB = hitInWindow(grb);
+        const uint32_t uTicks = uint32_t(ticks);
+        const uint32_t dA = distTo(gra);
+        const uint32_t dB = distTo(grb);
+        bool hitA = (dA <= uTicks);
+        bool hitB = (dB <= uTicks);
         bool hitO = (next >= 0x10000u);
 
-        if (hitA) {
-            sfr_[kItuTsr[ch]] |= 0x01u;
-            if (cclr == 1) {
-                uint32_t d = (gra - cur) & 0xFFFFu;
-                if (d == 0) d = 0x10000u;
-                next = (uint32_t(ticks) - d) % (gra + 1u);
-                hitO = false;
-            }
+        // If the counter clears on compare match within this multi-cycle window, re-evaluate the other
+        // compare register and overflow against the truncated pre-clear and post-clear spans.
+        if (hitA && cclr == 1) {
+            const uint32_t rem = uTicks - dA;
+            next = rem % (gra + 1u);
+            hitB = (dB <= dA) || (rem > 0u && grb <= gra && (rem > gra || grb <= rem));
+            hitO = (cur + dA >= 0x10000u);
+        } else if (hitB && cclr == 2) {
+            const uint32_t rem = uTicks - dB;
+            next = rem % (grb + 1u);
+            hitA = (dA <= dB) || (rem > 0u && gra <= grb && (rem > grb || gra <= rem));
+            hitO = (cur + dB >= 0x10000u);
         }
-        if (hitB) {
-            sfr_[kItuTsr[ch]] |= 0x02u;
-            if (cclr == 2) {
-                uint32_t d = (grb - cur) & 0xFFFFu;
-                if (d == 0) d = 0x10000u;
-                next = (uint32_t(ticks) - d) % (grb + 1u);
-                hitO = false;
-            }
-        }
-        if (hitO) {
-            sfr_[kItuTsr[ch]] |= 0x04u;
-        }
+
+        if (hitA) sfr_[kItuTsr[ch]] |= 0x01u;
+        if (hitB) sfr_[kItuTsr[ch]] |= 0x02u;
+        if (hitO) sfr_[kItuTsr[ch]] |= 0x04u;
         ituTcnt_[ch] = uint16_t(next & 0xFFFFu);
     }
 
