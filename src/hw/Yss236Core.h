@@ -127,7 +127,7 @@ public:
         uint8_t  drSink   = uint8_t(kRSink);
         uint8_t  sr       = 0;
         uint8_t  smShift  = 0; // [5:0]=sm, [7:6]=shift
-        uint8_t  pack     = 0; // [2:0]=aScaleIdx, [4:3]=clamp, [5]=cmp, [6]=setOvf
+        uint8_t  pack     = 0; // [2:0]=aScaleIdx, [4:3]=clamp, [5]=cmp, [6]=isCls23
     };
     static_assert(sizeof(FastOp) == 16, "FastOp must be 16 bytes");
 
@@ -292,7 +292,7 @@ public:
         fo.sr = o.sr;
         fo.smShift = uint8_t((o.sm & 0x3Fu) | ((o.shift & 3u) << 6));
         fo.drSink = o.dr ? o.dr : uint8_t(kRSink);
-        const uint8_t setOvf = (o.mmode >= 2 && o.clamp == 0) ? 1u : 0u;
+        const uint8_t isCls23 = (o.mmode >= 2) ? 1u : 0u;
         uint8_t aScaleIdx = 0;
         if (o.mmode == 1) {
             fo.gOff = uint16_t(kCoefOff + st);
@@ -320,7 +320,7 @@ public:
             default:  fo.aOff = kZeroOff; aScaleIdx = 0u; break;
         }
         fo.flags = fl;
-        fo.pack = uint8_t(aScaleIdx | ((o.clamp & 3u) << 3) | ((o.cmp & 1u) << 5) | (setOvf << 6));
+        fo.pack = uint8_t(aScaleIdx | ((o.clamp & 3u) << 3) | ((o.cmp & 1u) << 5) | (isCls23 << 6));
     }
     void decodeAll() {
         for (int st = 0; st < STEPS; ++st) decode(st);
@@ -495,7 +495,7 @@ public:
                 }
                 if (pk & 0x20u) {
                     m_flag = (yAcc > 0.0) - (yAcc < 0.0);
-                    if (pk & 0x40u) m_ovf = (yRaw >= RANGE || yRaw < -RANGE);
+                    if (pk & 0x40u) m_ovf = (cl == 0u) && (yRaw >= RANGE || yRaw < -RANGE);
                 }
                 continue;
             }
