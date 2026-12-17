@@ -185,6 +185,11 @@ private:
     // A/D converter conversion timer
     int32_t  adcDelay_ = 0;
     bool     prevIrq4_ = false;
+    bool     irq4Cached_ = false;
+    bool     useCachedIrq4_ = false;
+
+    inline bool readIrq4() const { return useCachedIrq4_ ? irq4Cached_ : bus_.isIrq4Asserted(); }
+    inline void refreshIrq4() { if (useCachedIrq4_) irq4Cached_ = bus_.isIrq4Asserted(); }
 
     // Memory access routing (handles internal RAM & SFRs vs external bus)
     uint8_t  memRead8(uint32_t addr);
