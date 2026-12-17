@@ -792,12 +792,12 @@ void H83002::execBitMemOp(uint32_t addr, uint8_t b2, uint8_t b3) {
 // Instruction Execution Loop
 // -----------------------------------------------------------------------------
 
-void H83002::runCycles(int cycles) {
-    int left = cycles;
-    while (left > 0) {
-        int c = step();
-        left -= c;
+int H83002::runCycles(int cycles) {
+    int ran = 0;
+    while (ran < cycles) {
+        ran += step();
     }
+    return ran;
 }
 
 int H83002::step() {
@@ -909,7 +909,7 @@ int H83002::step() {
                         int16_t q = dst / src;
                         int16_t rem = dst % src;
                         setR16(b3 & 15, uint16_t((uint16_t(uint8_t(rem)) << 8) | uint8_t(q)));
-                        ccr_ = uint8_t((ccr_ & ~(kFlagN | kFlagZ)) | (neg ? kFlagN : 0) | (q == 0 ? kFlagZ : 0));
+                        ccr_ = uint8_t((ccr_ & ~(kFlagN | kFlagZ)) | (neg ? kFlagN : 0)); // H8/300H DIVXS: Z=1 iff divisor==0
                     } else {
                         ccr_ = uint8_t((ccr_ & ~kFlagN) | kFlagZ);
                     }
@@ -919,10 +919,10 @@ int H83002::step() {
                     int32_t dst = int32_t(getR32(b3 & 7));
                     bool neg = ((dst < 0) ^ (src < 0));
                     if (src != 0) {
-                        int32_t q = dst / src;
-                        int32_t rem = dst % src;
+                        int64_t q = int64_t(dst) / int64_t(src);
+                        int64_t rem = int64_t(dst) % int64_t(src);
                         setR32(b3 & 7, (uint32_t(uint16_t(rem)) << 16) | uint16_t(q));
-                        ccr_ = uint8_t((ccr_ & ~(kFlagN | kFlagZ)) | (neg ? kFlagN : 0) | (q == 0 ? kFlagZ : 0));
+                        ccr_ = uint8_t((ccr_ & ~(kFlagN | kFlagZ)) | (neg ? kFlagN : 0)); // H8/300H DIVXS: Z=1 iff divisor==0
                     } else {
                         ccr_ = uint8_t((ccr_ & ~kFlagN) | kFlagZ);
                     }

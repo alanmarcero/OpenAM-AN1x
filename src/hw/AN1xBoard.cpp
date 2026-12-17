@@ -443,9 +443,9 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
 
     // Run H8/3002 CPU at 16.000 MHz locked to 48,000 Hz sample clock
     cpuCycleAccum_ += kCpuPerSamp;
-    int cycToRun = int(cpuCycleAccum_);
-    cpuCycleAccum_ -= double(cycToRun);
-    cpu_.runCycles(cycToRun);
+    const int cycToRun = (cpuCycleAccum_ >= 1.0) ? int(cpuCycleAccum_) : 0;
+    if (cycToRun > 0)
+        cpuCycleAccum_ -= double(cpu_.runCycles(cycToRun));
 
     // Run both Yamaha YSS236-F ("VOP3") synthesis DSP chips (Voices 0..4 and Voices 5..9)
     if (vop3_[0].isRunning()) vop3_[0].runSample();

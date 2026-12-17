@@ -209,6 +209,26 @@ int main(int argc, char** argv) {
         check(ok, "MDSP stays finite and bounded when SRAM FX bytes are 0xFF");
         board.renderAudio(nullptr, nullptr, 0);
         board.renderAudio(nullptr, nullptr, 64);
+
+        // Regression: H83002 DIVXS.W INT32_MIN/-1 must not trap, and Z=1 iff divisor==0
+        struct FlatBus : openan1x::H8Bus {
+            uint8_t m[65536]{};
+            uint8_t read8(uint32_t a) override { return m[a & 0xFFFFu]; }
+            void write8(uint32_t a, uint8_t v) override { m[a & 0xFFFFu] = v; }
+        } fb;
+        fb.m[0x1000] = 0x01; fb.m[0x1001] = 0xD0; fb.m[0x1002] = 0x53; fb.m[0x1003] = 0x10; // DIVXS.W R1, ER0
+        openan1x::H83002 cpu(fb);
+        cpu.reset();
+        auto st = cpu.captureState();
+        st.pc = 0x1000; st.er[0] = 0x80000000u; st.er[1] = 0xFFFFu; st.ccr = 0xC0;
+        cpu.restoreState(st);
+        cpu.step();
+        check((cpu.getCcr() & openan1x::H83002::kFlagZ) == 0, "DIVXS.W INT32_MIN/-1 completes without crash and Z=0");
+        st.pc = 0x1000; st.er[0] = 153u; st.er[1] = 0x8000u; st.ccr = 0xC0;
+        cpu.restoreState(st);
+        cpu.step();
+        check((cpu.getCcr() & openan1x::H83002::kFlagZ) == 0 && (cpu.getCcr() & openan1x::H83002::kFlagN) != 0,
+              "DIVXS.W q=0 with nonzero negative divisor keeps Z=0, N=1");
     }
 
     std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
