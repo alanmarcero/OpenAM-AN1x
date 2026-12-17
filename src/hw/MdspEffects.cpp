@@ -130,9 +130,11 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         lfoPhase_ += rateHz / float(kSampleRate);
         if (lfoPhase_ >= 1.0f) lfoPhase_ -= 1.0f;
 
+        constexpr float kSin120 = 0.86602540378443864676f;
         const float s0 = std::sin(kTwoPi * lfoPhase_);
-        const float s1 = std::sin(kTwoPi * (lfoPhase_ + 0.333f));
-        const float s2 = std::sin(kTwoPi * (lfoPhase_ + 0.667f));
+        const float c0 = std::cos(kTwoPi * lfoPhase_);
+        const float s1 = -0.5f * s0 + kSin120 * c0;
+        const float s2 = -0.5f * s0 - kSin120 * c0;
 
         modBufL_[size_t(modWriteIdx_)] = sigL;
         modBufR_[size_t(modWriteIdx_)] = sigR;
@@ -161,9 +163,11 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
             for (int st = 0; st < 4; ++st) {
                 float yL = -apCoef * xL + phaserAp_[st][0];
                 phaserAp_[st][0] = xL + apCoef * yL;
+                if (phaserAp_[st][0] > -1e-20f && phaserAp_[st][0] < 1e-20f) phaserAp_[st][0] = 0.0f;
                 xL = yL;
                 float yR = -apCoef * xR + phaserAp_[st][1];
                 phaserAp_[st][1] = xR + apCoef * yR;
+                if (phaserAp_[st][1] > -1e-20f && phaserAp_[st][1] < 1e-20f) phaserAp_[st][1] = 0.0f;
                 xR = yR;
             }
             fxL = 0.5f * (sigL + xL);
@@ -198,6 +202,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         float tapR = readInterp(dlyBufR_, dlyWriteIdx_, dR);
         dlyLpL_ += 0.35f * (tapL - dlyLpL_);
         dlyLpR_ += 0.35f * (tapR - dlyLpR_);
+        if (dlyLpL_ > -1e-20f && dlyLpL_ < 1e-20f) dlyLpL_ = 0.0f;
+        if (dlyLpR_ > -1e-20f && dlyLpR_ < 1e-20f) dlyLpR_ = 0.0f;
 
         bool cross = (params_.delayType == 3);
         dlyBufL_[size_t(dlyWriteIdx_)] = sigL + (cross ? dlyLpR_ : dlyLpL_) * fb;
@@ -223,12 +229,14 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         for (int i = 0; i < kNumCombs; ++i) {
             float oL = combL_[i][size_t(combIdxL_[i])];
             combLpL_[i] = oL * (1.0f - damp) + combLpL_[i] * damp;
+            if (combLpL_[i] > -1e-20f && combLpL_[i] < 1e-20f) combLpL_[i] = 0.0f;
             combL_[i][size_t(combIdxL_[i])] = monoIn + combLpL_[i] * rt;
             if (++combIdxL_[i] >= kCombLenL[i]) combIdxL_[i] = 0;
             sumL += oL;
 
             float oR = combR_[i][size_t(combIdxR_[i])];
             combLpR_[i] = oR * (1.0f - damp) + combLpR_[i] * damp;
+            if (combLpR_[i] > -1e-20f && combLpR_[i] < 1e-20f) combLpR_[i] = 0.0f;
             combR_[i][size_t(combIdxR_[i])] = monoIn + combLpR_[i] * rt;
             if (++combIdxR_[i] >= kCombLenR[i]) combIdxR_[i] = 0;
             sumR += oR;
@@ -273,6 +281,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
             float x = *inPair[c];
             eqLowState_[c][0] += aLow * (x - eqLowState_[c][0]);
             eqHiState_[c][0]  += aHi  * (x - eqHiState_[c][0]);
+            if (eqLowState_[c][0] > -1e-20f && eqLowState_[c][0] < 1e-20f) eqLowState_[c][0] = 0.0f;
+            if (eqHiState_[c][0]  > -1e-20f && eqHiState_[c][0]  < 1e-20f) eqHiState_[c][0]  = 0.0f;
             float low = eqLowState_[c][0];
             float hi  = x - eqHiState_[c][0];
             float mid = x - low - hi;

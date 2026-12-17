@@ -225,6 +225,7 @@ private:
     float  masterGain_ = 1.0f;
     bool   fxEnabled_  = true;
     float  peakL_ = 0.0f, peakR_ = 0.0f;
+    float  dcX1L_ = 0.0f, dcY1L_ = 0.0f, dcX1R_ = 0.0f, dcY1R_ = 0.0f;
     std::array<float, 10> voiceLevels_{};
     std::array<float, kScopeSize> scopeRing_{};
     int    scopeWriteIdx_ = 0;
