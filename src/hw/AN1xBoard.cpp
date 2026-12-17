@@ -107,7 +107,9 @@ void AN1xBoard::reset(bool preserveNvram) {
     midiOutTail_ = 0;
     cpuCycleAccum_ = 0.0;
     resamplePhase_ = 0.0;
-    prevL_ = prevR_ = currL_ = currR_ = 0.0f;
+    std::memset(histL_, 0, sizeof(histL_));
+    std::memset(histR_, 0, sizeof(histR_));
+    for (int i = 0; i < 2; ++i) { reconL_[i].reset(); reconR_[i].reset(); }
     peakL_ = peakR_ = 0.0f;
     voiceLevels_.fill(0.0f);
     scopeRing_.fill(0.0f);
@@ -133,6 +135,15 @@ void AN1xBoard::bootToReady(int maxSamples) {
 void AN1xBoard::setHostSampleRate(double sr) {
     hostSr_ = (sr >= 8000.0 && sr <= 384000.0) ? sr : 48000.0;
     resamplePhase_ = 0.0;
+    reconActive_ = (hostSr_ < kInternalSr - 1.0);
+    if (reconActive_) {
+        double fc = std::min(hostSr_ * 0.43, kInternalSr * 0.45);
+        reconL_[0].setLp(fc, kInternalSr, 0.54119610);
+        reconL_[1].setLp(fc, kInternalSr, 1.30656296);
+        reconR_[0].setLp(fc, kInternalSr, 0.54119610);
+        reconR_[1].setLp(fc, kInternalSr, 1.30656296);
+    }
+    for (int i = 0; i < 2; ++i) { reconL_[i].reset(); reconR_[i].reset(); }
 }
 
 void AN1xBoard::sendMidiByte(uint8_t b) {
@@ -492,6 +503,7 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
 }
 
 void AN1xBoard::renderAudio(float* outL, float* outR, int numSamples) {
+    if (numSamples <= 0 || !outL || !outR) return;
     if (!romLoaded_) {
         std::memset(outL, 0, size_t(numSamples) * sizeof(float));
         std::memset(outR, 0, size_t(numSamples) * sizeof(float));
@@ -505,18 +517,31 @@ void AN1xBoard::renderAudio(float* outL, float* outR, int numSamples) {
         return;
     }
 
+    auto hermite4 = [](const float h[4], float f) -> float {
+        float c0 = h[1];
+        float c1 = 0.5f * (h[2] - h[0]);
+        float c2 = h[0] - 2.5f * h[1] + 2.0f * h[2] - 0.5f * h[3];
+        float c3 = 0.5f * (h[3] - h[0]) + 1.5f * (h[1] - h[2]);
+        return ((c3 * f + c2) * f + c1) * f + c0;
+    };
+
     const double stepRatio = kInternalSr / hostSr_;
     for (int i = 0; i < numSamples; ++i) {
         resamplePhase_ += stepRatio;
         while (resamplePhase_ >= 1.0) {
-            prevL_ = currL_;
-            prevR_ = currR_;
-            stepSample48k(currL_, currR_);
+            float nl = 0.0f, nr = 0.0f;
+            stepSample48k(nl, nr);
+            if (reconActive_) {
+                nl = reconL_[1].process(reconL_[0].process(nl));
+                nr = reconR_[1].process(reconR_[0].process(nr));
+            }
+            histL_[0] = histL_[1]; histL_[1] = histL_[2]; histL_[2] = histL_[3]; histL_[3] = nl;
+            histR_[0] = histR_[1]; histR_[1] = histR_[2]; histR_[2] = histR_[3]; histR_[3] = nr;
             resamplePhase_ -= 1.0;
         }
         float frac = float(resamplePhase_);
-        outL[i] = prevL_ + (currL_ - prevL_) * frac;
-        outR[i] = prevR_ + (currR_ - prevR_) * frac;
+        outL[i] = hermite4(histL_, frac);
+        outR[i] = hermite4(histR_, frac);
     }
 }
 
