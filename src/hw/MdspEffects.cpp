@@ -89,16 +89,23 @@ uint8_t MdspEffects::read8(uint32_t offset) const {
 }
 
 void MdspEffects::setParams(const Params& p) {
+    const bool eqChanged = (p.eqLowGain != params_.eqLowGain)
+                        || (p.eqMidGain != params_.eqMidGain)
+                        || (p.eqHiGain  != params_.eqHiGain);
     params_ = p;
-    lowGainLin_ = std::pow(10.0f, std::clamp(int(p.eqLowGain), -12, 12) / 20.0f);
-    midGainLin_ = std::pow(10.0f, std::clamp(int(p.eqMidGain), -12, 12) / 20.0f);
-    hiGainLin_  = std::pow(10.0f, std::clamp(int(p.eqHiGain),  -12, 12) / 20.0f);
+    if (eqChanged) {
+        lowGainLin_ = std::pow(10.0f, std::clamp(int(p.eqLowGain), -12, 12) / 20.0f);
+        midGainLin_ = std::pow(10.0f, std::clamp(int(p.eqMidGain), -12, 12) / 20.0f);
+        hiGainLin_  = std::pow(10.0f, std::clamp(int(p.eqHiGain),  -12, 12) / 20.0f);
+    }
 }
 
 float MdspEffects::readInterp(const std::vector<float>& buf, int writeIdx, float delaySamples) {
+    if (buf.empty()) return 0.0f;
     const int mask = int(buf.size()) - 1;
-    float pos = float(writeIdx) - delaySamples;
-    while (pos < 0.0f) pos += float(buf.size());
+    const float sz = float(buf.size());
+    float pos = float(writeIdx) - std::clamp(delaySamples, 0.0f, sz - 1.0f);
+    if (pos < 0.0f) pos += sz;
     int i0 = int(pos) & mask;
     int i1 = (i0 + 1) & mask;
     float frac = pos - std::floor(pos);
@@ -118,8 +125,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
     // 1. Variation Effect (Chorus / Flanger / Symphonic / Phaser / AutoPan / Overdrive)
     if (params_.variType > 0 && params_.variWet > 0) {
         const float wet = std::clamp(float(params_.variWet) / 127.0f, 0.0f, 1.0f);
-        const float rateHz = 0.15f + (float(params_.variP1) / 127.0f) * 4.5f;
-        const float depth  = 0.15f + (float(params_.variP2) / 127.0f) * 0.85f;
+        const float rateHz = 0.15f + (std::min(127.0f, float(params_.variP1)) / 127.0f) * 4.5f;
+        const float depth  = 0.15f + (std::min(127.0f, float(params_.variP2)) / 127.0f) * 0.85f;
         lfoPhase_ += rateHz / float(kSampleRate);
         if (lfoPhase_ >= 1.0f) lfoPhase_ -= 1.0f;
 
@@ -181,11 +188,11 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
     // 2. Stereo Delay (LCR / L/R / Echo / Cross)
     float dlyOutL = 0.0f, dlyOutR = 0.0f;
     if (params_.delayLvl > 0) {
-        float timeSec = 0.04f + (float(params_.delayTime) / 127.0f) * 0.65f;
+        float timeSec = 0.04f + (std::min(127.0f, float(params_.delayTime)) / 127.0f) * 0.65f;
         float dL = std::clamp(timeSec * float(kSampleRate), 64.0f, 60000.0f);
         float dR = std::clamp(timeSec * 0.75f * float(kSampleRate), 64.0f, 60000.0f);
-        float fb = std::clamp((float(params_.delayFb) - 64.0f) / 72.0f, -0.78f, 0.78f);
-        float lvl = (float(params_.delayLvl) / 127.0f) * 0.65f;
+        float fb = std::clamp((std::min(127.0f, float(params_.delayFb)) - 64.0f) / 72.0f, -0.78f, 0.78f);
+        float lvl = (std::min(127.0f, float(params_.delayLvl)) / 127.0f) * 0.65f;
 
         float tapL = readInterp(dlyBufL_, dlyWriteIdx_, dL);
         float tapR = readInterp(dlyBufR_, dlyWriteIdx_, dR);
@@ -208,7 +215,7 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
     // 3. Algorithmic Stereo Reverb (Hall / Room / Stage / Plate)
     float revOutL = 0.0f, revOutR = 0.0f;
     if (params_.revLvl > 0) {
-        const float rt = 0.68f + (float(params_.revTime) / 127.0f) * 0.25f;
+        const float rt = std::clamp(0.68f + (std::min(127.0f, float(params_.revTime)) / 127.0f) * 0.25f, 0.0f, 0.96f);
         const float damp = 0.28f;
         const float monoIn = 0.5f * (sigL + sigR) + 0.25f * (dlyOutL + dlyOutR);
         float sumL = 0.0f, sumR = 0.0f;
@@ -230,20 +237,25 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         sumR *= 0.25f;
 
         for (int i = 0; i < kNumAllp; ++i) {
+            constexpr float g = 0.5f;
             float bL = allpL_[i][size_t(allpIdxL_[i])];
-            float yL = -sumL + bL;
-            allpL_[i][size_t(allpIdxL_[i])] = sumL + bL * 0.5f;
+            float vL = sumL + bL * g;
+            if (vL > -1e-20f && vL < 1e-20f) vL = 0.0f;
+            float yL = bL - vL * g;
+            allpL_[i][size_t(allpIdxL_[i])] = vL;
             if (++allpIdxL_[i] >= kAllpLenL[i]) allpIdxL_[i] = 0;
             sumL = yL;
 
             float bR = allpR_[i][size_t(allpIdxR_[i])];
-            float yR = -sumR + bR;
-            allpR_[i][size_t(allpIdxR_[i])] = sumR + bR * 0.5f;
+            float vR = sumR + bR * g;
+            if (vR > -1e-20f && vR < 1e-20f) vR = 0.0f;
+            float yR = bR - vR * g;
+            allpR_[i][size_t(allpIdxR_[i])] = vR;
             if (++allpIdxR_[i] >= kAllpLenR[i]) allpIdxR_[i] = 0;
             sumR = yR;
         }
 
-        const float lvl = (float(params_.revLvl) / 127.0f) * 0.55f;
+        const float lvl = (std::min(127.0f, float(params_.revLvl)) / 127.0f) * 0.55f;
         revOutL = sumL * lvl;
         revOutR = sumR * lvl;
     }

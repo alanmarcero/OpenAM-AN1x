@@ -191,6 +191,26 @@ int main(int argc, char** argv) {
           diagLcd.find("Test") != std::string::npos || diagLcd.find(";") != std::string::npos,
         "Power-on switch combo booted Yamaha AN1x Factory Test Mode");
 
+    // 6. Regression checks: MDSP uint8 overflow stability & renderAudio null/zero guards
+    {
+        MdspEffects fx;
+        MdspEffects::Params ep{};
+        ep.enabled = true;
+        ep.revLvl = 255; ep.revTime = 255;
+        ep.delayLvl = 255; ep.delayTime = 255; ep.delayFb = 255;
+        ep.variType = 1; ep.variWet = 255; ep.variP1 = 255; ep.variP2 = 255;
+        fx.setParams(ep);
+        bool ok = true;
+        for (int i = 0; i < 8000; ++i) {
+            float oL = 0.0f, oR = 0.0f;
+            fx.processSample((i < 16) ? 0.5f : 0.0f, (i < 16) ? -0.5f : 0.0f, oL, oR);
+            if (!std::isfinite(oL) || !std::isfinite(oR) || std::fabs(oL) > 50.0f) ok = false;
+        }
+        check(ok, "MDSP stays finite and bounded when SRAM FX bytes are 0xFF");
+        board.renderAudio(nullptr, nullptr, 0);
+        board.renderAudio(nullptr, nullptr, 64);
+    }
+
     std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
     return gFails == 0 ? 0 : 1;
 }

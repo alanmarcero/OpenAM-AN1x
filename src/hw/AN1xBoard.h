@@ -199,8 +199,29 @@ private:
     double cpuCycleAccum_ = 0.0;
     double hostSr_        = 48000.0;
     double resamplePhase_ = 0.0;
-    float  prevL_ = 0.0f, prevR_ = 0.0f;
-    float  currL_ = 0.0f, currR_ = 0.0f;
+    float  histL_[4] = {};
+    float  histR_[4] = {};
+    struct Bq2 {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        void reset() { z1 = z2 = 0.0f; }
+        void setLp(double fc, double sr, double q) {
+            double w = 6.28318530717958647692 * std::clamp(fc, 100.0, sr * 0.45) / sr;
+            double cw = std::cos(w), sw = std::sin(w), al = sw / (2.0 * q), ia = 1.0 / (1.0 + al);
+            b0 = float((1.0 - cw) * 0.5 * ia); b1 = float((1.0 - cw) * ia); b2 = b0;
+            a1 = float(-2.0 * cw * ia); a2 = float((1.0 - al) * ia);
+        }
+        inline float process(float x) {
+            float y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            if (z1 > -1e-20f && z1 < 1e-20f) z1 = 0.0f;
+            if (z2 > -1e-20f && z2 < 1e-20f) z2 = 0.0f;
+            return y;
+        }
+    };
+    Bq2    reconL_[2]{};
+    Bq2    reconR_[2]{};
+    bool   reconActive_ = false;
     float  masterGain_ = 1.0f;
     bool   fxEnabled_  = true;
     float  peakL_ = 0.0f, peakR_ = 0.0f;

@@ -123,14 +123,14 @@ void Vop3Dsp::writeReg(uint32_t reg, uint16_t v) {
             core.decode(step);
             break;
         case COEF:
-            core.coef[step] = v;
+            core.setCoef(step, v);
             break;
         case TAG:
             core.tag[step] = uint8_t(v);
             break;
         case SLOT_HIGH:
         case SLOT_LOW:
-            core.slot[step & (Yss236Core::SLOTS - 1)][reg - SLOT_HIGH] = v;
+            core.setSlot(step & (Yss236Core::SLOTS - 1), int(reg - SLOT_HIGH), v);
             break;
         case TRIGGER:
             core.trigger();
