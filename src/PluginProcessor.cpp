@@ -131,6 +131,58 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     setLatencySamples(safetyLimiter_.latencySamples());
 }
 
+void OpenAN1xProcessor::releaseTrackedNotesLocked(int channelFilter) {
+    const int chStart = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 0;
+    const int chEnd   = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 15;
+    for (int ch = chStart; ch <= chEnd; ++ch) {
+        const auto idx = static_cast<size_t>(ch);
+        const uint64_t lo = activeNotesChLo_[idx];
+        const uint64_t hi = activeNotesChHi_[idx];
+        activeNotesChLo_[idx] = 0;
+        activeNotesChHi_[idx] = 0;
+        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0)
+            continue;
+        const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+        board_.sendMidiMessage(susOff, 3);
+        if (boardExp_) boardExp_->sendMidiMessage(susOff, 3);
+        for (int n = 0; n < 64; ++n) {
+            if ((lo >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
+                board_.sendMidiMessage(off, 3);
+                if (boardExp_) boardExp_->sendMidiMessage(off, 3);
+            }
+            if ((hi >> n) & 1ULL) {
+                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n + 64), 0u };
+                board_.sendMidiMessage(off, 3);
+                if (boardExp_) boardExp_->sendMidiMessage(off, 3);
+            }
+        }
+    }
+}
+
+void OpenAN1xProcessor::reset() {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    uint16_t activeMask = 1u; // always include channel 0 without overflowing the 256-byte SCI1 RX FIFO
+    for (int ch = 0; ch < 16; ++ch) {
+        if ((activeNotesChLo_[static_cast<size_t>(ch)] | activeNotesChHi_[static_cast<size_t>(ch)]) != 0)
+            activeMask |= static_cast<uint16_t>(1u << ch);
+    }
+    releaseTrackedNotesLocked(-1);
+    for (int ch = 0; ch < 16; ++ch) {
+        if ((activeMask & (1u << ch)) == 0) continue;
+        const uint8_t ano[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
+        const uint8_t aso[3] = { static_cast<uint8_t>(0xB0u | ch), 120u, 0u };
+        board_.sendMidiMessage(ano, 3);
+        board_.sendMidiMessage(aso, 3);
+        if (boardExp_) {
+            boardExp_->sendMidiMessage(ano, 3);
+            boardExp_->sendMidiMessage(aso, 3);
+        }
+    }
+    midiOutFramer_.reset();
+    safetyLimiter_.reset();
+}
+
 void OpenAN1xProcessor::enqueueCmd(const UiCmd& cmd) noexcept {
     (void)uiCmdFifo_.push(cmd);
 }
@@ -174,18 +226,39 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 break;
             case UiCmd::Type::VirtualMidi:
                 if (cmd.midiLen > 0) {
+                    if (cmd.midiLen >= 3) {
+                        const uint8_t st = cmd.midiBytes[0] & 0xF0u;
+                        const size_t ch = cmd.midiBytes[0] & 0x0Fu;
+                        const int n = cmd.midiBytes[1] & 0x7F;
+                        if (st == 0x90u && cmd.midiBytes[2] > 0) {
+                            if (n < 64) activeNotesChLo_[ch] |= (1ULL << n);
+                            else        activeNotesChHi_[ch] |= (1ULL << (n - 64));
+                        } else if (st == 0x80u || (st == 0x90u && cmd.midiBytes[2] == 0)) {
+                            if (n < 64) activeNotesChLo_[ch] &= ~(1ULL << n);
+                            else        activeNotesChHi_[ch] &= ~(1ULL << (n - 64));
+                        }
+                    }
                     board_.sendMidiMessage(cmd.midiBytes, cmd.midiLen);
                     if (boardExp_) boardExp_->sendMidiMessage(cmd.midiBytes, cmd.midiLen);
                 }
                 break;
             case UiCmd::Type::Panic: {
-                const uint8_t ano[3] = { 0xB0, 123, 0 };
-                const uint8_t aso[3] = { 0xB0, 120, 0 };
-                board_.sendMidiMessage(ano, 3);
-                board_.sendMidiMessage(aso, 3);
-                if (boardExp_) {
-                    boardExp_->sendMidiMessage(ano, 3);
-                    boardExp_->sendMidiMessage(aso, 3);
+                uint16_t activeMask = 1u;
+                for (int ch = 0; ch < 16; ++ch) {
+                    if ((activeNotesChLo_[static_cast<size_t>(ch)] | activeNotesChHi_[static_cast<size_t>(ch)]) != 0)
+                        activeMask |= static_cast<uint16_t>(1u << ch);
+                }
+                releaseTrackedNotesLocked(-1);
+                for (int ch = 0; ch < 16; ++ch) {
+                    if ((activeMask & (1u << ch)) == 0) continue;
+                    const uint8_t ano[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
+                    const uint8_t aso[3] = { static_cast<uint8_t>(0xB0u | ch), 120u, 0u };
+                    board_.sendMidiMessage(ano, 3);
+                    board_.sendMidiMessage(aso, 3);
+                    if (boardExp_) {
+                        boardExp_->sendMidiMessage(ano, 3);
+                        boardExp_->sendMidiMessage(aso, 3);
+                    }
                 }
                 safetyLimiter_.reset();
                 setToastLocked("All Notes Off");
@@ -294,6 +367,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             const int cc = msg.getControllerNumber();
             const int val = msg.getControllerValue();
             if (cc == 120 || cc == 123) {
+                releaseTrackedNotesLocked(static_cast<int>(raw[0] & 0x0Fu));
                 board_.sendMidiMessage(raw, static_cast<size_t>(sz));
                 if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
                 if (cc == 120) safetyLimiter_.reset();
@@ -332,6 +406,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), vel };
+            const size_t ch = raw[0] & 0x0Fu;
+            const int n7 = note & 0x7F;
+            if (n7 < 64) activeNotesChLo_[ch] |= (1ULL << n7);
+            else         activeNotesChHi_[ch] |= (1ULL << (n7 - 64));
             if (useExp && ((++expRobin_) & 1u) != 0u) {
                 noteBoardAssign_[static_cast<size_t>(note & 0x7F)] = 1;
                 boardExp_->sendMidiMessage(shaped, 3);
@@ -346,6 +424,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), raw[2] };
+            const size_t ch = raw[0] & 0x0Fu;
+            const int n7 = note & 0x7F;
+            if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
+            else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
             if (useExp && noteBoardAssign_[static_cast<size_t>(note & 0x7F)] == 1)
                 boardExp_->sendMidiMessage(shaped, 3);
             else

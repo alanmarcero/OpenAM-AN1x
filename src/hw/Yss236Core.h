@@ -380,49 +380,59 @@ public:
     void pass() {
         m_skip = 0;
         m_skipAlu = 0;
-        double* const bk = bank_;
+        double* const __restrict bk = bank_;
+        const FastOp* const __restrict fops = fastOps;
+        const Op* const __restrict opArr = ops;
+        const double* const __restrict ramPtr = ram.data();
         std::memcpy(bk + kIoOff, in, sizeof(in));
         std::memcpy(bk + kLfoOff, lfo, sizeof(lfo));
-        const double* const ramPtr = ram.data();
+        BankPend rq[4] = { m_rqB[0], m_rqB[1], m_rqB[2], m_rqB[3] };
+        BankPend dq[4] = { m_dqB[0], m_dqB[1], m_dqB[2], m_dqB[3] };
+        BankPend tq[4] = { m_tqB[0], m_tqB[1], m_tqB[2], m_tqB[3] };
         int64_t ln = n;
         double lx = x, lpx = px, lsrc = src, lpsrc = psrc;
         bool lhasx = hasx, lhaspx = haspx;
         int32_t lnhist = 0;
+        int32_t lskip = 0, lskipAlu = 0;
+        const int32_t lptr = ptr;
 
         for (int st = 0; st < STEPS; ++st) {
             const uint32_t cSlot = uint32_t(++ln) & 3u;
-            bk[m_rqB[cSlot].reg] = m_rqB[cSlot].v; m_rqB[cSlot].reg = kRSink;
-            bk[m_dqB[cSlot].reg] = m_dqB[cSlot].v; m_dqB[cSlot].reg = kMSink;
-            bk[m_tqB[cSlot].reg] = m_tqB[cSlot].v; m_tqB[cSlot].reg = kTSink;
-            if (st < m_skip) continue;
+            bk[rq[cSlot].reg] = rq[cSlot].v; rq[cSlot].reg = kRSink;
+            bk[dq[cSlot].reg] = dq[cSlot].v; dq[cSlot].reg = kMSink;
+            bk[tq[cSlot].reg] = tq[cSlot].v; tq[cSlot].reg = kTSink;
+            if (st < lskip) continue;
 
-            const FastOp& fo = fastOps[st];
+            const FastOp& fo = fops[st];
             const uint16_t fl = fo.flags;
-            if ((fl & F_SUPER_SLOW) == 0 && st >= m_skipAlu) {
+            if ((fl & F_SUPER_SLOW) == 0 && st >= lskipAlu) {
                 const uint32_t qSlot = (cSlot + LAT) & 3u;
-                if (fl & F_MEM_READ) {
-                    n = ln;
-                    const Op& o = ops[st];
-                    int idxOff = (o.memop & 4) ? 1 : 0;
-                    if (o.idxa) {
-                        int ia = curIdx();
-                        idxOff += o.wrap12 ? (ia & 0x0FFF) : ia;
-                    } else if (o.idxb) {
-                        idxOff += curIdxB();
+                if (fl & (F_MEM_READ | F_CAPTURE)) {
+                    if (fl & F_MEM_READ) {
+                        const Op& o = opArr[st];
+                        int idxOff = (o.memop & 4) ? 1 : 0;
+                        if (o.idxa) {
+                            n = ln;
+                            int ia = curIdx();
+                            idxOff += o.wrap12 ? (ia & 0x0FFF) : ia;
+                        } else if (o.idxb) {
+                            n = ln;
+                            idxOff += curIdxB();
+                        }
+                        uint32_t base = slotOff_[st >> 2] + uint32_t(idxOff);
+                        if (!o.tbl) base += uint32_t(lptr);
+                        m_hist[lnhist++] = { st, ramPtr[base & (RAM_WORDS - 1)] };
                     }
-                    uint32_t base = slotOff_[st >> 2] + uint32_t(idxOff);
-                    if (!o.tbl) base += uint32_t(ptr);
-                    m_hist[lnhist++] = { st, ramPtr[base & (RAM_WORDS - 1)] };
-                }
-                if (fl & F_CAPTURE) {
-                    const uint16_t dst = uint16_t(kMOff + ops[st].dm);
-                    double cv = bk[dst];
-                    for (int i = lnhist; i-- > 0;) {
-                        const int hst = m_hist[i].st;
-                        if (hst <= st - 12) break;
-                        if (hst <= st - CAPMIN) { cv = m_hist[i].v; break; }
+                    if (fl & F_CAPTURE) {
+                        const uint16_t dst = uint16_t(kMOff + opArr[st].dm);
+                        double cv = bk[dst];
+                        for (int i = lnhist; i-- > 0;) {
+                            const int hst = m_hist[i].st;
+                            if (hst <= st - 12) break;
+                            if (hst <= st - CAPMIN) { cv = m_hist[i].v; break; }
+                        }
+                        dq[qSlot] = { dst, cv };
                     }
-                    m_dqB[qSlot] = { dst, cv };
                 }
 
                 const double xv = bk[fo.sr];
@@ -433,7 +443,11 @@ public:
                 double ym = yRaw < fo.clipHi ? yRaw : fo.clipHi;
                 ym = ym > fo.clipLo ? ym : fo.clipLo;
                 double yAcc = ym;
+#if defined(__clang__) || defined(__GNUC__)
+                if (__builtin_expect(yRaw < -RANGE || yRaw >= RANGE, 0)) {
+#else
                 if (yRaw < -RANGE || yRaw >= RANGE) {
+#endif
                     if (fo.clamp == 0) {
                         const double ar = yRaw + RANGE;
                         ym = ar - (2.0 * RANGE) * std::floor(ar * (1.0 / (2.0 * RANGE))) - RANGE;
@@ -442,30 +456,31 @@ public:
                             ? yRaw : (aa - (2.0 * ACC) * std::floor(aa * (1.0 / (2.0 * ACC))) - ACC);
                     }
                 }
-                m_rqB[qSlot] = { fo.drSink, ym };
+                rq[qSlot] = { fo.drSink, ym };
                 bk[kAccOff] = yAcc;
+                tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
 
-                if (fl & (F_DM_PRE_IO | F_DM_POST_R)) {
-                    bk[kClipAccOff] = clip(yAcc, DSAT);
-                    m_dqB[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
-                }
-                m_tqB[qSlot] = { fo.tSink, bk[kCoefOff + st] };
-
-                if (fl & F_TW_ALU) {
-                    const Op& o = ops[st];
-                    const double w = (o.tfrac && o.idxw2) ? (yAcc * 16.0) : (yAcc * 256.0);
-                    const double tv = o.tfrac ? (w - std::floor(w))
-                                              : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
-                    m_tqB[qSlot] = { uint16_t(kTOff + o.tn), tv };
-                }
-                if (fl & F_IDX) {
-                    n = ln;
-                    const Op& o = ops[st];
-                    if (o.idxw) {
-                        if (o.wdata) queueIB(std::floor(yAcc * idxScale));
-                        else         queueI(std::floor(yAcc * idxScale));
-                    } else {
-                        queueI(std::floor(ym * 16.0));
+                if (fl & (F_DM_PRE_IO | F_DM_POST_R | F_TW_ALU | F_IDX)) {
+                    if (fl & (F_DM_PRE_IO | F_DM_POST_R)) {
+                        bk[kClipAccOff] = clip(yAcc, DSAT);
+                        dq[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
+                    }
+                    if (fl & F_TW_ALU) {
+                        const Op& o = opArr[st];
+                        const double w = (o.tfrac && o.idxw2) ? (yAcc * 16.0) : (yAcc * 256.0);
+                        const double tv = o.tfrac ? (w - std::floor(w))
+                                                  : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
+                        tq[qSlot] = { uint16_t(kTOff + o.tn), tv };
+                    }
+                    if (fl & F_IDX) {
+                        n = ln;
+                        const Op& o = opArr[st];
+                        if (o.idxw) {
+                            if (o.wdata) queueIB(std::floor(yAcc * idxScale));
+                            else         queueI(std::floor(yAcc * idxScale));
+                        } else {
+                            queueI(std::floor(ym * 16.0));
+                        }
                     }
                 }
                 if (fo.cmp) {
@@ -474,10 +489,16 @@ public:
                 }
                 continue;
             }
+            for (int i = 0; i < 4; ++i) { m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i]; }
             n = ln; x = lx; px = lpx; src = lsrc; psrc = lpsrc; hasx = lhasx; haspx = lhaspx; m_nhist = lnhist;
+            m_skip = lskip; m_skipAlu = lskipAlu;
             stepSlow(st);
+            for (int i = 0; i < 4; ++i) { rq[i] = m_rqB[i]; dq[i] = m_dqB[i]; tq[i] = m_tqB[i]; }
             lx = x; lpx = px; lsrc = src; lpsrc = psrc; lhasx = hasx; lhaspx = haspx; lnhist = m_nhist;
+            lskip = m_skip; lskipAlu = m_skipAlu;
         }
+        for (int i = 0; i < 4; ++i) { m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i]; }
+        m_skip = lskip; m_skipAlu = lskipAlu;
         n = ln; x = lx; px = lpx; src = lsrc; psrc = lpsrc; hasx = lhasx; haspx = lhaspx;
         std::memcpy(r, bk + kROff, sizeof(r));
         acc = bk[kAccOff];
@@ -657,7 +678,12 @@ private:
         if (o.cmp) m_flag = (lacc > 0.0) - (lacc < 0.0);
     }
 
-    inline void stepSlow(int st) {
+#if defined(__clang__) || defined(__GNUC__)
+    __attribute__((noinline))
+#elif defined(_MSC_VER)
+    __declspec(noinline)
+#endif
+    void stepSlow(int st) {
         const Op& o = ops[st];
         double* const bk = bank_;
 

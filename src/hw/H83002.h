@@ -93,6 +93,14 @@ public:
     explicit H83002(H8Bus& bus);
 
     void reset();
+    void setFastMemory(const uint8_t* rom, uint32_t romSize,
+                       uint8_t* ram, uint32_t ramBase, uint32_t ramSize) noexcept {
+        fastRom_ = rom;
+        fastRomSize_ = romSize;
+        fastRam_ = ram;
+        fastRamBase_ = ramBase;
+        fastRamSize_ = ramSize;
+    }
     int  step(); // Execute one instruction (or take interrupt), return cycles consumed
     void runCycles(int cycles);
 
@@ -138,6 +146,11 @@ public:
 
 private:
     H8Bus& bus_;
+    const uint8_t* fastRom_ = nullptr;
+    uint32_t fastRomSize_ = 0;
+    uint8_t* fastRam_ = nullptr;
+    uint32_t fastRamBase_ = 0;
+    uint32_t fastRamSize_ = 0;
 
     uint32_t er_[8] = {};
     uint32_t pc_ = 0;
@@ -214,9 +227,12 @@ private:
     void     setR32(int idx, uint32_t v) { er_[idx & 7] = v; }
 
     uint16_t fetch16() {
-        uint16_t v = memRead16(pc_);
+        const uint32_t a = pc_ & 0x00FFFFFEu;
         pc_ = (pc_ + 2) & 0x00FFFFFFu;
-        return v;
+        if (a < fastRomSize_) {
+            return uint16_t((uint16_t(fastRom_[a]) << 8) | fastRom_[a + 1]);
+        }
+        return memRead16(a);
     }
     uint32_t fetch32() {
         uint32_t v = memRead32(pc_);

@@ -90,6 +90,7 @@ public:
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
+    void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -220,7 +221,10 @@ private:
     std::vector<float> expBufL_;
     std::vector<float> expBufR_;
     std::array<uint8_t, 128> noteBoardAssign_{};
+    std::array<uint64_t, 16> activeNotesChLo_{};
+    std::array<uint64_t, 16> activeNotesChHi_{};
     uint32_t expRobin_ = 0;
+    void releaseTrackedNotesLocked(int channelFilter);
     std::atomic<bool> expandedPoly_{ false };
     std::unique_ptr<juce::MidiOutput> hwMidiLinkOut_;
     juce::String hwMidiLinkName_;
