@@ -25,6 +25,7 @@ out/
 *.ZIP
 *.syx
 *.SYX
+!presets/Alan_M_AN1x_Bank_A.syx
 
 # IDE / OS
 .vs/

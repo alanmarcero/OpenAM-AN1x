@@ -212,6 +212,7 @@ private:
     void refreshSnapshotLocked();
     void setToastLocked(const juce::String& msg);
     void advanceOfflineMsLocked(double ms);
+    bool loadBundledVoice(int slot);
     juce::MemoryBlock capturePatchStateBlock();
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
@@ -247,6 +248,7 @@ private:
     std::atomic<float>* fxRawPtr_ = nullptr;
     std::array<float, 8> lastKnobSent_{ 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
     int  editRotaryPos_ = 0;
+    bool bundledVoiceActive_ = false;
     bool auditionDown_ = false;
     double sampleRate_ = 48000.0;
     bool hostWasPlaying_ = false;

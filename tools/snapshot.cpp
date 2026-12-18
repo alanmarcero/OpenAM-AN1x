@@ -398,6 +398,24 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         tmpAn1.deleteFile();
         check(an1Ok, "Legacy An1xEdit (.an1) voice import loads cleanly into live edit buffer");
 
+        p1.rebuildPatchManagerBanks();
+        const auto& banks = p1.patchManager().banks();
+        const bool hasBundled = !banks.empty()
+                                && banks.front().id == "alan_m_bank_a"
+                                && banks.front().name == "Alan M Bank A"
+                                && banks.front().readOnly
+                                && banks.front().patches.size() == 128
+                                && banks.front().patches.front().name == "001 BA AlwsMog"
+                                && banks.front().patches.back().name == "128 LD Saw 4 Y"
+                                && !p1.renameUserPatchBank("alan_m_bank_a", "Renamed")
+                                && !p1.deleteUserPatchBank("alan_m_bank_a")
+                                && !p1.duplicateUserPatchBank("alan_m_bank_a");
+        check(hasBundled, "Bundled read-only 'Alan M Bank A' (128) stays at top and rejects rename/delete/duplicate");
+        if (hasBundled && !p1.getUiSnapshot().romLoaded) {
+            check(!p1.loadPatchRecord(banks.front().patches.front()),
+                  "Loading bundled preset degrades gracefully when no AN1x ROM is loaded");
+        }
+
         check(!ed.getWantsKeyboardFocus(), "QWERTY keyboard capture OFF by default in plugin");
         ed.setBrowserOverlayVisible(true);
         ed.setSettingsOverlayVisible(true);

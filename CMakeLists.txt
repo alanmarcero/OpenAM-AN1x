@@ -44,6 +44,11 @@ option(OPENAN1X_BUILD_TESTS "Build standalone hardware unit tests" ON)
 if(OPENAN1X_BUILD_TESTS)
     add_executable(an1x_tests tests/an1x_tests.cpp)
     target_link_libraries(an1x_tests PRIVATE an1x_core)
+
+    add_executable(an1x_preset_tests tests/preset_bank_tests.cpp)
+    target_compile_definitions(an1x_preset_tests PRIVATE
+        OPENAN1X_PRESET_BANK="${CMAKE_CURRENT_SOURCE_DIR}/presets/Alan_M_AN1x_Bank_A.syx")
+    add_test(NAME an1x_preset_bank_tests COMMAND an1x_preset_tests)
 endif()
 
 option(OPENAN1X_BUILD_PLUGIN "Build JUCE VST3 / Standalone plugin" ON)
@@ -93,6 +98,12 @@ if(OPENAN1X_BUILD_PLUGIN)
             fonts/ArchivoCondensed-Bold.ttf
             fonts/ArchivoSemiCondensed-Bold.ttf)
 
+    juce_add_binary_data(OpenAN1xPresets
+        NAMESPACE an1xpresets
+        HEADER_NAME AN1xPresets.h
+        SOURCES
+            presets/Alan_M_AN1x_Bank_A.syx)
+
     set(OPENAN1X_PLUGIN_SOURCES
         src/PluginProcessor.cpp
         src/PluginEditor.cpp
@@ -113,6 +124,7 @@ if(OPENAN1X_BUILD_PLUGIN)
         PRIVATE
             an1x_core
             OpenAN1xFonts
+            OpenAN1xPresets
             juce::juce_audio_utils
             juce::juce_gui_extra
         PUBLIC
@@ -139,6 +151,7 @@ if(OPENAN1X_BUILD_PLUGIN)
         target_link_libraries(OpenAN1xShot PRIVATE
             an1x_core
             OpenAN1xFonts
+            OpenAN1xPresets
             juce::juce_audio_utils
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
