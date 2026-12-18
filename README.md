@@ -25,6 +25,10 @@ On startup, OpenAM-AN1x automatically searches:
 
 You can also click **LOAD ROM** in the top bar or drag and drop a `.bin`, `.zip`, or `.syx` file directly onto the plugin window.
 
+## Bundled presets
+
+OpenAM-AN1x embeds **Alan M Bank A** (128 original patches by Alan Marcero: 100 Moog Phatty + 28 Prophet '08 Stack, encoded as authentic Yamaha AN1x OS v1.04 SysEx in `presets/Alan_M_AN1x_Bank_A.syx`). It appears as a read-only bank at the top of the Patch Browser; selecting a patch loads that single voice into the emulator's edit buffer without overwriting your 128-voice SRAM bank (a user-supplied AN1x OS v1.04 ROM must be loaded first). See [presets/README.md](presets/README.md) for the SHA-256 checksum, slot breakdown, and hardware SysEx notes.
+
 ## Emulated hardware architecture
 
 | Subsystem | Emulated hardware | Implementation details |
@@ -66,6 +70,7 @@ Outputs are written under `build/OpenAN1x_artefacts/Release/` (`VST3/OpenAM-AN1x
 ### Running tests and snapshot tool
 
 ```bash
+./build/an1x_preset_tests
 ./build/an1x_tests /path/to/YAMAHA-AN1x-1.04.BIN
 ./build/OpenAN1xShot_artefacts/Release/OpenAN1xShot docs/screenshots/preview.png 2.0
 ```
