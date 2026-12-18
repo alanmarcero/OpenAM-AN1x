@@ -33,13 +33,14 @@ uint8_t yamahaChecksum(const uint8_t* data, size_t len) noexcept {
 
 static constexpr const char* kBundledBankId = "alan_m_bank_a";
 static constexpr const char* kBundledBankName = "Alan M Bank A";
+static constexpr const char* kFactoryRomBankId = "rom_factory";
 static constexpr size_t kAn1xBankSlots = 128u;
 static constexpr size_t kAn1xCommonLen = 104u;
 static constexpr size_t kAn1xFreeEgSramLen = 768u;
 static constexpr size_t kAn1xFreeEgWireLen = kAn1xFreeEgSramLen * 2u;
 static constexpr size_t kAn1xSceneLen = openan1x::AN1xBoard::kSceneSize;
 static constexpr size_t kAn1xStepSeqLen = openan1x::AN1xBoard::kStepSeqSize;
-static constexpr size_t kAn1xSramVoiceLen = 0x0496u;
+static constexpr size_t kAn1xSramVoiceLen = openan1x::AN1xBoard::kVoiceSramSize;
 static constexpr size_t kAn1xWireDataOffset = 9u;
 static constexpr size_t kAn1xWireFrameLen = 1953u;
 static constexpr size_t kAn1xVoiceNameLen = 10u;
@@ -92,6 +93,23 @@ bool decodeUserVoiceFrame(const uint8_t* frame, std::array<uint8_t, kAn1xSramVoi
     return true;
 }
 
+void seedBundledBankIntoBoard(openan1x::AN1xBoard& board) {
+    auto sram = board.getSram();
+    if (sram.size() < openan1x::AN1xBoard::kSramSize) return;
+    std::array<uint8_t, kAn1xSramVoiceLen> voice{};
+    for (size_t i = 0; i < kAn1xBankSlots; ++i) {
+        if (!decodeUserVoiceFrame(bundledVoiceFrame(static_cast<int>(i)), voice)) return;
+        std::memcpy(sram.data() + i * kAn1xSramVoiceLen, voice.data(), kAn1xSramVoiceLen);
+    }
+    const uint8_t* v0 = sram.data();
+    std::memcpy(sram.data() + openan1x::AN1xBoard::kEditBufOffset, v0 + 0x0000u, 0x0368u);
+    std::memcpy(sram.data() + openan1x::AN1xBoard::kScene1Offset,  v0 + 0x0368u, kAn1xSceneLen);
+    std::memcpy(sram.data() + openan1x::AN1xBoard::kScene2Offset,  v0 + 0x03DCu, kAn1xSceneLen);
+    std::memcpy(sram.data() + openan1x::AN1xBoard::kStepSeqOffset, v0 + 0x0450u, kAn1xStepSeqLen);
+    sram[0x02B6E5u] = 0x00u;
+    board.loadSram(sram.data(), sram.size());
+}
+
 void sendProgramChange(openan1x::AN1xBoard& board, int slot) {
     const uint8_t pc[2] = { 0xC0u, static_cast<uint8_t>(slot & 0x7F) };
     board.sendMidiMessage(pc, 2);
@@ -102,21 +120,21 @@ void sendProgramChange(openan1x::AN1xBoard& board, int slot) {
 }
 
 // AN1x v1.04 has no single-frame edit-buffer bulk dump (11 <slot> 00 writes SRAM only),
-// so stage in a non-active SRAM slot, trigger firmware reload via PC, then restore SRAM.
+// so stage in preferredSlot, trigger firmware reload via PC, then restore SRAM.
 void loadVoiceViaScratchSlot(openan1x::AN1xBoard& board,
                              const std::array<uint8_t, kAn1xSramVoiceLen>& voice,
                              int preferredSlot) {
-    const int scratch = (board.getCurrentVoiceNumber() == preferredSlot)
-                            ? (preferredSlot ^ 1)
-                            : preferredSlot;
-    const uint32_t base = static_cast<uint32_t>(scratch) * static_cast<uint32_t>(kAn1xSramVoiceLen);
+    // Bounce off the active slot first so firmware accepts PC preferredSlot and keeps its slot number.
+    if (board.getCurrentVoiceNumber() == preferredSlot)
+        sendProgramChange(board, preferredSlot ^ 1);
+    const uint32_t base = static_cast<uint32_t>(preferredSlot) * static_cast<uint32_t>(kAn1xSramVoiceLen);
     std::array<uint8_t, kAn1xSramVoiceLen> saved{};
     for (size_t i = 0; i < kAn1xSramVoiceLen; ++i) {
         const uint32_t addr = base + static_cast<uint32_t>(i);
         saved[i] = board.readSram(addr);
         board.writeSram(addr, voice[i]);
     }
-    sendProgramChange(board, scratch);
+    sendProgramChange(board, preferredSlot);
     for (size_t i = 0; i < kAn1xSramVoiceLen; ++i)
         board.writeSram(base + static_cast<uint32_t>(i), saved[i]);
     board.getMdspMutable().clearAudioState();
@@ -734,6 +752,7 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
             masterVolParam->setValueNotifyingHost(prevMasterVolNorm);
 
         const juce::String savedRom = root.getProperty("romPath").toString();
+        const juce::String sramB64 = root.getProperty("sram").toString();
         bool needLoad = false;
         {
             std::lock_guard<std::mutex> lock(boardMutex_);
@@ -741,10 +760,15 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
         }
         if (needLoad) {
             juce::File f(savedRom);
-            if (f.existsAsFile()) loadRomFromFile(f, false);
+            if (f.existsAsFile()) {
+                juce::MemoryOutputStream sramCheck;
+                const bool hasValidSram = sramB64.isNotEmpty()
+                                          && juce::Base64::convertFromBase64(sramCheck, sramB64)
+                                          && sramCheck.getDataSize() == openan1x::AN1xBoard::kSramSize;
+                loadRomFromFile(f, false, !hasValidSram);
+            }
         }
 
-        const juce::String sramB64 = root.getProperty("sram").toString();
         const juce::String editB64 = root.getProperty("editBuf").toString();
         bool extRestored = false;
         int restoredLat = 0;
@@ -819,6 +843,7 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
             setLatencySamples(restoredLat);
     }
 
+    rebuildPatchManagerBanks();
     lastSavedBlock_ = capturePatchStateBlock();
     lastSession_.onExternalStateRestored();
 }
@@ -883,7 +908,7 @@ bool OpenAN1xProcessor::tryLoadRomBytesFromFile(const juce::File& file,
     return false;
 }
 
-bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath) {
+bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath, bool seedDefaultBank) {
     std::vector<uint8_t> bytes;
     juce::String entryName;
     if (!tryLoadRomBytesFromFile(file, bytes, entryName)) {
@@ -899,6 +924,7 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.loadRom(bytes.data(), bytes.size())) return false;
+        if (seedDefaultBank) seedBundledBankIntoBoard(board_);
         editRotaryPos_ = 0;
         bundledVoiceActive_ = false;
         loadedRomPath_ = file.getFullPathName();
@@ -909,8 +935,10 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
         if (expandedPoly_.load(std::memory_order_relaxed)) {
             boardExp_ = std::make_unique<openan1x::AN1xBoard>();
             boardExp_->setHostSampleRate(sampleRate_);
-            if (boardExp_->loadRom(bytes.data(), bytes.size()))
+            if (boardExp_->loadRom(bytes.data(), bytes.size())) {
+                if (seedDefaultBank) seedBundledBankIntoBoard(*boardExp_);
                 boardExp_->bootToReady(265000);
+            }
         }
         if (persistPath) setToastLocked("Loaded AN1x ROM: " + entryName);
         refreshSnapshotLocked();
@@ -966,6 +994,7 @@ bool OpenAN1xProcessor::loadSysexFromFile(const juce::File& file) {
         setToastLocked("Imported SysEx: " + file.getFileName());
         refreshSnapshotLocked();
     }
+    rebuildPatchManagerBanks();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     lastSession_.markDirty();
     return true;
@@ -1257,8 +1286,11 @@ void OpenAN1xProcessor::setExpandedPolyphony(bool enable) {
             if (!boardExp_) {
                 boardExp_ = std::make_unique<openan1x::AN1xBoard>();
                 boardExp_->setHostSampleRate(sampleRate_);
-                if (boardExp_->loadRom(bytes.data(), bytes.size()))
+                if (boardExp_->loadRom(bytes.data(), bytes.size())) {
+                    const auto& sram = board_.getSram();
+                    boardExp_->loadSram(sram.data(), sram.size());
                     boardExp_->bootToReady(265000);
+                }
             }
         }
     }
@@ -1276,6 +1308,7 @@ void OpenAN1xProcessor::triggerFactoryReset() {
         setToastLocked("Factory SRAM Restored (128 Voices)");
         refreshSnapshotLocked();
     }
+    rebuildPatchManagerBanks();
     updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
     lastSession_.markDirty();
 }
@@ -1426,18 +1459,46 @@ void OpenAN1xProcessor::rebuildPatchManagerBanks() {
     banks.push_back(buildBundledBank());
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
+        suite::BankRecord romBank;
+        romBank.id = kFactoryRomBankId;
+        romBank.name = "AN1x Factory ROM (128 Voices)";
+        romBank.kind = suite::BankKind::HardwareRom;
+        romBank.readOnly = true;
+        romBank.originalIndex = 1;
+        if (board_.isRomLoaded()) {
+            romBank.patches.reserve(kAn1xBankSlots);
+            std::array<uint8_t, kAn1xSramVoiceLen> voice{};
+            for (int i = 0; i < static_cast<int>(kAn1xBankSlots); ++i) {
+                suite::PatchRecord rec;
+                rec.uri = "rom_factory::" + juce::String::formatted("%03d", i + 1);
+                rec.bankId = romBank.id;
+                rec.bankIndex = 1;
+                rec.slotIndex = i;
+                const auto trimmed = juce::String(board_.getFactoryVoiceName(i)).trim();
+                const auto nm = trimmed.isNotEmpty() ? trimmed : juce::String::formatted("Voice %03d", i + 1);
+                rec.name = juce::String::formatted("%03d ", i + 1) + nm;
+                rec.readOnly = true;
+                if (board_.readFactoryVoice(i, voice.data())) {
+                    rec.stdCategory = categoryForBundledVoice(voice[0x0Au], nm);
+                    rec.contentHash = suite::fnv1a64(voice.data(), voice.size());
+                }
+                romBank.patches.push_back(std::move(rec));
+            }
+        }
+        banks.push_back(std::move(romBank));
+
         suite::BankRecord hwBank;
         hwBank.id = "sram_voices";
         hwBank.name = "AN1x SRAM Bank (128 Voices)";
         hwBank.kind = suite::BankKind::HardwareRom;
         hwBank.readOnly = true;
-        hwBank.originalIndex = 1;
+        hwBank.originalIndex = 2;
         const auto& sram = board_.getSram();
         for (int i = 0; i < 128; ++i) {
             suite::PatchRecord rec;
             rec.uri = "sram::" + juce::String::formatted("%03d", i + 1);
             rec.bankId = hwBank.id;
-            rec.bankIndex = 1;
+            rec.bankIndex = 2;
             rec.slotIndex = i;
             const auto nm = board_.isRomLoaded()
                 ? juce::String(board_.getVoiceName(i)).trim()
@@ -1484,9 +1545,9 @@ void OpenAN1xProcessor::rebuildPatchManagerBanks() {
         banks.push_back(std::move(b));
     };
 
-    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 2);
+    scanFolder("user_default", "User Patches", userBanksRoot_.getChildFile("User"), 3);
     if (userBanksRoot_.isDirectory()) {
-        int idx = 3;
+        int idx = 4;
         for (const auto& sub : userBanksRoot_.findChildFiles(juce::File::findDirectories, false)) {
             if (sub.getFileName() == "User") continue;
             scanFolder("user_" + sub.getFileName(), sub.getFileName(), sub, idx++);
@@ -1495,23 +1556,35 @@ void OpenAN1xProcessor::rebuildPatchManagerBanks() {
     patchManager_.setBanks(std::move(banks));
 }
 
-bool OpenAN1xProcessor::loadBundledVoice(int slot) {
-    const uint8_t* frame = bundledVoiceFrame(slot);
-    std::array<uint8_t, kAn1xSramVoiceLen> voice{};
-    if (!decodeUserVoiceFrame(frame, voice)) return false;
-    const juce::String voiceName = parseVoiceName(frame, slot);
+bool OpenAN1xProcessor::loadVoiceIntoEditBuffer(const std::array<uint8_t, openan1x::AN1xBoard::kVoiceSramSize>& voice,
+                                                int slot, const juce::String& name) {
+    if (slot < 0 || static_cast<size_t>(slot) >= kAn1xBankSlots) return false;
     {
-        std::lock_guard<std::mutex> lock(boardMutex_);
+        std::unique_lock<std::mutex> lock(boardMutex_);
         if (!board_.isRomLoaded()) {
             setToastLocked("Load AN1x ROM before loading preset");
             refreshSnapshotLocked();
             return false;
         }
+        const size_t off = static_cast<size_t>(slot) * kAn1xSramVoiceLen;
+        const auto& sram = board_.getSram();
+        bool matchesSram = off + kAn1xSramVoiceLen <= sram.size()
+                           && std::memcmp(sram.data() + off, voice.data(), kAn1xSramVoiceLen) == 0;
+        if (matchesSram && boardExp_ && boardExp_->isRomLoaded()) {
+            const auto& expSram = boardExp_->getSram();
+            matchesSram = off + kAn1xSramVoiceLen <= expSram.size()
+                          && std::memcmp(expSram.data() + off, voice.data(), kAn1xSramVoiceLen) == 0;
+        }
+        if (matchesSram) {
+            lock.unlock();
+            setCurrentProgram(slot);
+            return true;
+        }
         loadVoiceViaScratchSlot(board_, voice, slot);
         if (boardExp_ && boardExp_->isRomLoaded())
             loadVoiceViaScratchSlot(*boardExp_, voice, slot);
         bundledVoiceActive_ = true;
-        setToastLocked("Loaded preset: " + voiceName);
+        setToastLocked("Loaded preset: " + name);
         refreshSnapshotLocked();
     }
     patchDirty_.store(false, std::memory_order_relaxed);
@@ -1523,17 +1596,39 @@ bool OpenAN1xProcessor::loadBundledVoice(int slot) {
 bool OpenAN1xProcessor::loadPatchRecord(const suite::PatchRecord& rec) {
     if (rec.bankId == "sram_voices") {
         setCurrentProgram(rec.slotIndex);
-        patchManager_.recordRecent(rec.uri);
+        if (wrapperType != wrapperType_Undefined) patchManager_.recordRecent(rec.uri);
         return true;
     }
     if (rec.bankId == kBundledBankId) {
-        const bool ok = loadBundledVoice(rec.slotIndex);
-        if (ok) patchManager_.recordRecent(rec.uri);
+        const uint8_t* frame = bundledVoiceFrame(rec.slotIndex);
+        std::array<uint8_t, kAn1xSramVoiceLen> voice{};
+        const bool ok = decodeUserVoiceFrame(frame, voice)
+                        && loadVoiceIntoEditBuffer(voice, rec.slotIndex, parseVoiceName(frame, rec.slotIndex));
+        if (ok && wrapperType != wrapperType_Undefined) patchManager_.recordRecent(rec.uri);
+        return ok;
+    }
+    if (rec.bankId == kFactoryRomBankId) {
+        std::array<uint8_t, kAn1xSramVoiceLen> voice{};
+        juce::String voiceName;
+        bool haveVoice = false;
+        {
+            std::lock_guard<std::mutex> lock(boardMutex_);
+            if (board_.readFactoryVoice(rec.slotIndex, voice.data())) {
+                const auto trimmed = juce::String(board_.getFactoryVoiceName(rec.slotIndex)).trim();
+                voiceName = trimmed.isNotEmpty() ? trimmed : juce::String::formatted("Voice %03d", rec.slotIndex + 1);
+                haveVoice = true;
+            } else if (!board_.isRomLoaded()) {
+                setToastLocked("Load AN1x ROM before loading preset");
+                refreshSnapshotLocked();
+            }
+        }
+        const bool ok = haveVoice && loadVoiceIntoEditBuffer(voice, rec.slotIndex, voiceName);
+        if (ok && wrapperType != wrapperType_Undefined) patchManager_.recordRecent(rec.uri);
         return ok;
     }
     if (!rec.sourceFile.existsAsFile()) return false;
     const bool ok = importPatchFile(rec.sourceFile);
-    if (ok) patchManager_.recordRecent(rec.uri);
+    if (ok && wrapperType != wrapperType_Undefined) patchManager_.recordRecent(rec.uri);
     return ok;
 }
 
@@ -1650,7 +1745,7 @@ bool OpenAN1xProcessor::createUserPatchBank(const juce::String& name) {
 
 bool OpenAN1xProcessor::renameUserPatchBank(const juce::String& bankId, const juce::String& newName) {
     const auto clean = newName.trim().retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-");
-    if (clean.isEmpty() || bankId == kBundledBankId || bankId == "sram_voices" || bankId == "user_default") return false;
+    if (clean.isEmpty() || bankId == kBundledBankId || bankId == kFactoryRomBankId || bankId == "sram_voices" || bankId == "user_default") return false;
     for (const auto& b : patchManager_.banks()) {
         if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
         const auto target = b.folderPath.getSiblingFile(clean);
@@ -1662,7 +1757,7 @@ bool OpenAN1xProcessor::renameUserPatchBank(const juce::String& bankId, const ju
 }
 
 bool OpenAN1xProcessor::duplicateUserPatchBank(const juce::String& bankId) {
-    if (bankId == kBundledBankId || bankId == "sram_voices") return false;
+    if (bankId == kBundledBankId || bankId == kFactoryRomBankId || bankId == "sram_voices") return false;
     for (const auto& b : patchManager_.banks()) {
         if (b.id != bankId || !b.folderPath.isDirectory()) continue;
         if (!userBanksRoot_.createDirectory()) return false;
@@ -1675,7 +1770,7 @@ bool OpenAN1xProcessor::duplicateUserPatchBank(const juce::String& bankId) {
 }
 
 bool OpenAN1xProcessor::deleteUserPatchBank(const juce::String& bankId) {
-    if (bankId == kBundledBankId || bankId == "sram_voices" || bankId == "user_default") return false;
+    if (bankId == kBundledBankId || bankId == kFactoryRomBankId || bankId == "sram_voices" || bankId == "user_default") return false;
     for (const auto& b : patchManager_.banks()) {
         if (b.id != bankId || b.readOnly || !b.folderPath.isDirectory()) continue;
         if (!b.folderPath.deleteRecursively()) return false;

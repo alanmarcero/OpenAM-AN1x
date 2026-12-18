@@ -126,6 +126,21 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
     {
         check(ed.panel().getLastMovedKnob() == 5,
               "Editor preserves default lastMovedKnob_ (VCF Cutoff) across SliderAttachment init");
+        if (proc.getUiSnapshot().romLoaded) {
+            juce::String patchBtnText;
+            std::function<void(juce::Component&)> findPatchBtn = [&](juce::Component& c) {
+                for (int i = 0; i < c.getNumChildComponents() && patchBtnText.isEmpty(); ++i) {
+                    auto* ch = c.getChildComponent(i);
+                    if (auto* tb = dynamic_cast<juce::TextButton*>(ch); tb != nullptr && tb->getButtonText().endsWith("  v"))
+                        patchBtnText = tb->getButtonText();
+                    else if (ch != nullptr)
+                        findPatchBtn(*ch);
+                }
+            };
+            findPatchBtn(ed);
+            check(patchBtnText == proc.getProgramName(proc.getCurrentProgram()) + "  v",
+                  "SuiteToolbar displays active patch immediately on editor construction (before timer)");
+        }
         const auto sr = ed.panel().getSchematicRect();
         const bool stagesOk =
             ed.panel().hitTestSchematicStage({ sr.getX() + 20.0f,  sr.getY() + 14.0f }) == 0 &&
@@ -271,6 +286,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         // Valid big-endian H8/3002 reset vector -> 0x000100, where opcode 0x0180 (SLEEP) idles cleanly
         synthRom[0] = 0x00; synthRom[1] = 0x00; synthRom[2] = 0x01; synthRom[3] = 0x00;
         synthRom[0x100] = 0x01; synthRom[0x101] = 0x80;
+        std::memcpy(synthRom.data() + openan1x::AN1xBoard::kFactoryVoicesRomOffset, "TestFact01", 10);
 
         const juce::File tmpRom = juce::File::createTempFile(".an1x_test.bin");
         const bool wroteRom = tmpRom.replaceWithData(synthRom.data(), synthRom.size());
@@ -278,11 +294,42 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         if (wroteRom) {
             OpenAN1xProcessor romProc;
             const bool loaded = romProc.loadRomFromFile(tmpRom, false);
+            const auto& seededBanks = romProc.patchManager().banks();
+            const bool seededOk = loaded
+                && romProc.getCurrentProgram() == 0
+                && romProc.getProgramName(0) == "001 BA AlwsMog"
+                && romProc.getProgramName(127) == "128 LD Saw 4 Y"
+                && romProc.getUiSnapshot().currentVoiceName == "BA AlwsMog"
+                && seededBanks.size() >= 3
+                && seededBanks[0].id == "alan_m_bank_a"
+                && seededBanks[1].id == "rom_factory"
+                && seededBanks[1].name == "AN1x Factory ROM (128 Voices)"
+                && seededBanks[1].kind == suite::BankKind::HardwareRom
+                && seededBanks[1].readOnly
+                && seededBanks[1].patches.size() == 128
+                && seededBanks[1].patches.front().name == "001 TestFact01"
+                && seededBanks[2].id == "sram_voices"
+                && seededBanks[2].patches.size() == 128
+                && seededBanks[2].patches.front().name == "001 BA AlwsMog"
+                && !romProc.renameUserPatchBank("rom_factory", "Renamed")
+                && !romProc.deleteUserPatchBank("rom_factory")
+                && !romProc.duplicateUserPatchBank("rom_factory");
+            check(seededOk,
+                  "loadRomFromFile seeds Alan M Bank A into SRAM and exposes read-only 'rom_factory' behind it");
+
             romProc.setEditRotaryPosition(4);
             const bool latched4 = (romProc.getUiSnapshot().editRotaryPos == 4);
 
             romProc.triggerFactoryReset();
             const bool resetAfterFactory = (romProc.getUiSnapshot().editRotaryPos == 0);
+            const auto& factBanks = romProc.patchManager().banks();
+            const bool factoryOk = romProc.getProgramName(0) == "001 TestFact01"
+                && romProc.getUiSnapshot().currentVoiceName == "TestFact01"
+                && factBanks.size() >= 3
+                && factBanks[0].id == "alan_m_bank_a"
+                && factBanks[2].id == "sram_voices"
+                && factBanks[2].patches.front().name == "001 TestFact01";
+            check(factoryOk, "triggerFactoryReset restores factory SRAM and refreshes sram_voices");
 
             romProc.setEditRotaryPosition(3);
             const bool latched3 = (romProc.getUiSnapshot().editRotaryPos == 3);
@@ -299,6 +346,36 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             romProc.setEditRotaryPosition(5);
             const bool reloaded = romProc.loadRomFromFile(tmpRom, false);
             const bool resetAfterReload = (romProc.getUiSnapshot().editRotaryPos == 0);
+            const bool reseeded = reloaded && romProc.getProgramName(0) == "001 BA AlwsMog";
+            romProc.setStateInformation(savedRomState.getData(), int(savedRomState.getSize()));
+            const auto& restoredBanks = romProc.patchManager().banks();
+            const bool restoredFactoryOk = reseeded
+                && romProc.getProgramName(0) == "001 TestFact01"
+                && restoredBanks.size() >= 3
+                && restoredBanks[2].id == "sram_voices"
+                && restoredBanks[2].patches.front().name == "001 TestFact01";
+            check(restoredFactoryOk, "setStateInformation restores saved factory SRAM over seeded default bank");
+
+            const juce::File tmpSram = juce::File::createTempFile(".an1x_sram.bin");
+            bool restoredCustomOk = false;
+            juce::MemoryBlock sramMb;
+            if (romProc.exportSramBackup(tmpSram) && tmpSram.loadFileAsData(sramMb)
+                && sramMb.getSize() == openan1x::AN1xBoard::kSramSize) {
+                std::memcpy(sramMb.getData(), "CustomSram", 10);
+                if (tmpSram.replaceWithData(sramMb.getData(), sramMb.getSize()) && romProc.importSramBackup(tmpSram)) {
+                    juce::MemoryBlock customState;
+                    romProc.getStateInformation(customState);
+                    if (romProc.loadRomFromFile(tmpRom, false) && romProc.getProgramName(0) == "001 BA AlwsMog") {
+                        romProc.setStateInformation(customState.getData(), int(customState.getSize()));
+                        const auto& cb = romProc.patchManager().banks();
+                        restoredCustomOk = romProc.getProgramName(0) == "001 CustomSram"
+                            && cb.size() >= 3 && cb[2].id == "sram_voices"
+                            && cb[2].patches.front().name == "001 CustomSram";
+                    }
+                }
+            }
+            tmpSram.deleteFile();
+            check(restoredCustomOk, "setStateInformation restores saved custom SRAM over seeded default bank");
 
             romResetFlowOk = loaded && latched4 && resetAfterFactory && latched3 && resetAfterDiag &&
                              latched2 && resetAfterRestore && reloaded && resetAfterReload;
@@ -368,6 +445,29 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
 
         OpenAN1xProcessor p1;
         p1.prepareToPlay(48000.0, 256);
+        if (p1.getUiSnapshot().romLoaded) {
+            const auto& b0 = p1.patchManager().banks();
+            const auto* factPtr = p1.patchManager().findByUri("rom_factory::001");
+            const auto* bundledPtr = p1.patchManager().findByUri("alan_m_bank_a::001");
+            const auto snap0 = p1.getUiSnapshot();
+            const bool liveSeeded = p1.getCurrentProgram() == 0
+                && p1.getProgramName(0) == "001 BA AlwsMog"
+                && snap0.currentVoiceName == "BA AlwsMog"
+                && snap0.lcdText.contains("BA AlwsMog")
+                && b0.size() >= 3 && b0[0].id == "alan_m_bank_a" && b0[1].id == "rom_factory"
+                && factPtr != nullptr && factPtr->name == "001 Relaxx";
+            const bool loadedFact = factPtr != nullptr && p1.loadPatchRecord(suite::PatchRecord(*factPtr))
+                && p1.getCurrentProgram() == 0
+                && p1.getUiSnapshot().currentVoiceName == "Relaxx"
+                && p1.getProgramName(0) == "001 BA AlwsMog"
+                && p1.patchManager().recents().isEmpty();
+            const bool reloadedBundled = bundledPtr != nullptr && p1.loadPatchRecord(suite::PatchRecord(*bundledPtr))
+                && p1.getCurrentProgram() == 0
+                && p1.getUiSnapshot().currentVoiceName == "BA AlwsMog"
+                && p1.patchManager().recents().isEmpty();
+            check(liveSeeded && loadedFact && reloadedBundled,
+                  "Real ROM boots to seeded '001 BA AlwsMog', auditions 'rom_factory::001' on slot 0, and returns cleanly");
+        }
         const size_t s1Rel = openan1x::AN1xBoard::kScene1Offset - openan1x::AN1xBoard::kEditBufOffset;
         const size_t s2Rel = openan1x::AN1xBoard::kScene2Offset - openan1x::AN1xBoard::kEditBufOffset;
         p1.writeEditBufferByte(s1Rel + 5, 0x5Au);
