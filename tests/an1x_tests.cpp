@@ -82,18 +82,26 @@ int main(int argc, char** argv) {
     check(board.getDualVop3Flag() == 1, "Dual-VOP3 (10-voice) hardware board detected");
     check(board.getVop3(0).isRunning() && board.getVop3(1).isRunning(), "Both YSS236 VOP3 DSPs running");
     check(board.isLedLit(AN1xBoard::LedId::Scene1), "Scene 1 firmware LED illuminated");
+    {
+        const auto& fx = board.getMdsp().getParams();
+        std::printf("  V001 Relaxx FX: rev=(t=%u,lvl=%u,tim=%u) dly=(t=%u,lvl=%u,tim=%u,fb=%u) conn=%u vari=(t=%u,wet=%u)\n",
+            fx.revType, fx.revLvl, fx.revTime, fx.delayType, fx.delayLvl, fx.delayTime, fx.delayFb, fx.fxConnect, fx.variType, fx.variWet);
+        check(fx.revType == 1 && fx.revLvl == 35 && fx.revTime == 26, "V001 Relaxx Reverb decoded (type=1, lvl=35, time=26)");
+        check(fx.delayType == 1 && fx.delayTime == 4349 && fx.delayFb == 131 && fx.fxConnect == 0,
+              "V001 Relaxx Delay 14-bit decoded (type=1, time=4349, fb=131, conn=0 seri)");
+    }
 
     std::printf("\n--- 2. MIDI Program Change & Concert-Pitch Verification ---\n");
     const uint8_t pcBrass[2] = { 0xC0, 3 }; // Voice 004 MajorBrass
     board.sendMidiMessage(pcBrass, 2);
     for (int i = 0; i < 18000; ++i) board.stepSample48k(l, r);
-    std::printf("  After MIDI PC #3: LCD='%s' (FX VariType=%u Wet=%u DelayLvl=%u RevLvl=%u)\n",
+    const auto& brassFx = board.getMdsp().getParams();
+    std::printf("  After MIDI PC #3: LCD='%s' (FX VariType=%u Wet=%u DelayLvl=%u RevType=%u RevLvl=%u RevTime=%u)\n",
         board.getLcdText().c_str(),
-        board.getMdsp().getParams().variType,
-        board.getMdsp().getParams().variWet,
-        board.getMdsp().getParams().delayLvl,
-        board.getMdsp().getParams().revLvl);
+        brassFx.variType, brassFx.variWet, brassFx.delayLvl, brassFx.revType, brassFx.revLvl, brassFx.revTime);
     check(board.getLcdText().find("MajorBrass") != std::string::npos, "MIDI Program Change switched to 'MajorBrass 004'");
+    check(brassFx.revType == 0 && brassFx.revLvl == 10 && brassFx.revTime == 27,
+          "V004 MajorBrass Reverb decoded (type=0, lvl=10, time=27)");
 
     board.setEffectsEnabled(false); // Dry VOP3 measurement for crisp DFT pitch check
     for (int note : { 57, 69, 81 }) {
@@ -181,6 +189,29 @@ int main(int argc, char** argv) {
     std::string afterInc = board.getLcdText();
     std::printf("  After PgInc button: LCD='%s' (Voice=%d)\n", afterInc.c_str(), board.getCurrentVoiceNumber() + 1);
     check(board.getCurrentVoiceNumber() == 4, "Hardware PgInc switch advanced Voice 004 -> 005");
+    check(board.getMdsp().getParams().variType == 4 && board.getMdsp().getParams().variWet > 0,
+          "V005 Soar Symphonic variation stays active (not gated off by c[0x23]==0)");
+
+    // Check remaining ROM FX decoding samples via MIDI Program Change (V002, V008, V036, V042)
+    auto selectVoiceAndStep = [&](uint8_t pc) {
+        const uint8_t msg[2] = { 0xC0, pc };
+        board.sendMidiMessage(msg, 2);
+        for (int k = 0; k < 18000; ++k) board.stepSample48k(l, r);
+        return board.getMdsp().getParams();
+    };
+    {
+        const auto v2 = selectVoiceAndStep(1); // V002 Terraform
+        check(v2.revType == 1 && v2.revLvl == 30 && v2.revTime == 25,
+              "V002 Terraform Reverb decoded (type=1, lvl=30, time=25)");
+        const auto v8 = selectVoiceAndStep(7); // V008 MegaDrone
+        check(v8.delayType == 0 && v8.delayTime == 6599 && v8.revLvl == 17 && v8.revTime == 56,
+              "V008 MegaDrone FX decoded (dlyTime=6599, revLvl=17, revTime=56)");
+        const auto v36 = selectVoiceAndStep(35); // V036 Harmosync (Connect=1 para)
+        check(v36.fxConnect == 1, "V036 Harmosync Connect=1 (para) decoded from +0x2F");
+        const auto v42 = selectVoiceAndStep(41); // V042 Hard Brass (vt=0, P4=258)
+        check(v42.variType == 1 && v42.variWet == 64, "V042 Hard Brass Chorus 1 not collapsed to variWet=2");
+        selectVoiceAndStep(4); // Return to V005 for subsequent checks
+    }
 
     // Press Scene 2 button -> firmware should illuminate Scene 2 LED!
     board.setPanelSwitch(AN1xBoard::SwitchId::Scene2, true);
@@ -298,6 +329,216 @@ int main(int argc, char** argv) {
         yss.bank_[Yss236Core::kROff + 1] = 100.0;
         yss.pass();
         check(yss.m_ovf, "YSS236Core pass() still sets m_ovf on class 2/3 cmp with clamp == 0 overflow");
+
+        // Regression AN1x-F2: MdspEffects Variation 6-14, Delay modes 0-4, Reverb 0-7, Connect routing, and EQ biquads
+        auto renderImpulse = [&](const MdspEffects::Params& p, int n, bool leftOnly = false) {
+            MdspEffects fx;
+            fx.setParams(p);
+            std::vector<std::pair<float, float>> out(static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i) {
+                float xL = (i == 0) ? 0.6f : 0.0f;
+                float xR = (i == 0 && !leftOnly) ? 0.6f : 0.0f;
+                fx.processSample(xL, xR, out[size_t(i)].first, out[size_t(i)].second);
+            }
+            return out;
+        };
+        auto renderSine = [&](const MdspEffects::Params& p, double hz, int n) {
+            MdspEffects fx;
+            fx.setParams(p);
+            std::vector<std::pair<float, float>> out(static_cast<size_t>(n));
+            for (int i = 0; i < n; ++i) {
+                float x = float(0.4 * std::sin(2.0 * 3.14159265358979323846 * hz * double(i) / MdspEffects::kSampleRate));
+                fx.processSample(x, x, out[size_t(i)].first, out[size_t(i)].second);
+            }
+            return out;
+        };
+        auto maxDiff = [](const std::vector<std::pair<float, float>>& a, const std::vector<std::pair<float, float>>& b) {
+            double d = 0.0;
+            for (size_t i = 0; i < a.size(); ++i) {
+                d = std::max(d, std::max(double(std::fabs(a[i].first - b[i].first)),
+                                         double(std::fabs(a[i].second - b[i].second))));
+            }
+            return d;
+        };
+        auto rmsTail = [](const std::vector<std::pair<float, float>>& a, size_t start) {
+            double s = 0.0;
+            for (size_t i = start; i < a.size(); ++i) {
+                s += double(a[i].first) * a[i].first + double(a[i].second) * a[i].second;
+            }
+            return std::sqrt(s / double(2 * (a.size() - start)));
+        };
+
+        // (a) Variation algorithms 6..14 distinct & non-passthrough
+        MdspEffects::Params vpDry{}; vpDry.enabled = true; vpDry.variType = 0; vpDry.variWet = 0;
+        const auto drySig = renderSine(vpDry, 440.0, 4096);
+        auto runVari = [&](uint8_t vt, uint16_t p1 = 40, uint16_t p2 = 60, uint16_t p3 = 50, uint16_t p4 = 3, uint16_t p5 = 100) {
+            MdspEffects::Params p{}; p.enabled = true; p.variType = vt; p.variWet = 127;
+            p.variP1 = p1; p.variP2 = p2; p.variP3 = p3; p.variP4 = p4; p.variP5 = p5;
+            return renderSine(p, 440.0, 4096);
+        };
+        const auto v6 = runVari(6), v7 = runVari(7), v8 = runVari(8, 31, 50);
+        const auto v9 = runVari(9, 40, 80, 70), v10 = runVari(10, 2, 2, 20, 4, 100), v11 = runVari(11, 80, 12, 60);
+        const auto v12 = runVari(12, 50), v13 = runVari(13, 50), v14 = runVari(14, 50, 0, 44);
+        check(maxDiff(v8, drySig) > 0.05 && maxDiff(v9, drySig) > 0.01 &&
+              maxDiff(v10, drySig) > 0.01 && maxDiff(v11, drySig) > 0.05,
+              "MDSP Variation types 8-11 (Pitch, Exciter, Comp, Wah) are active and non-passthrough");
+        check(maxDiff(v6, v7) > 0.02, "MDSP Rotary (7) differs from AutoPan (6)");
+        check(maxDiff(v12, v13) > 0.01 && maxDiff(v13, v14) > 0.01 && maxDiff(v12, v14) > 0.01,
+              "MDSP Distortion (12), Overdrive (13), and AmpSim (14) are distinct");
+
+        // All variation types remain finite & bounded with extreme uint8/uint16 bytes
+        bool allVariFinite = true;
+        for (uint8_t vt = 1; vt <= 14; ++vt) {
+            MdspEffects fx;
+            MdspEffects::Params p{}; p.enabled = true; p.variType = vt; p.variWet = 255;
+            p.variP1 = 0xFFFFu; p.variP2 = 0xFFFFu; p.variP3 = 0xFFFFu; p.variP4 = 0xFFFFu; p.variP5 = 0xFFFFu;
+            p.variOut = 255; p.delayLvl = 255; p.delayTime = 0xFFFFu; p.delayTimeR = 0xFFFFu; p.delayTimeC = 0xFFFFu;
+            p.delayCenterLvl = 255; p.delayFb = 255; p.delayFbR = 255; p.revLvl = 255; p.revTime = 255; p.revType = vt;
+            fx.setParams(p);
+            for (int i = 0; i < 2048; ++i) {
+                float oL = 0.0f, oR = 0.0f;
+                fx.processSample((i < 8) ? 0.8f : 0.0f, (i < 8) ? -0.8f : 0.0f, oL, oR);
+                if (!std::isfinite(oL) || !std::isfinite(oR) || std::fabs(oL) > 50.0f || std::fabs(oR) > 50.0f) {
+                    allVariFinite = false;
+                }
+            }
+        }
+        check(allVariFinite, "MDSP all 14 Variation types stay finite and bounded with extreme parameters");
+
+        // (b) Delay modes 0..4 distinct (including LCR C tap and Cross L->R impulse)
+        auto runDly = [&](uint8_t dt, bool leftOnly = false) {
+            MdspEffects::Params p{}; p.enabled = true; p.delayType = dt; p.delayLvl = 100;
+            p.delayTime = 200; p.delayTimeR = 350; p.delayTimeC = 120; p.delayCenterLvl = 80;
+            p.delayFb = 140; p.delayFbR = 115;
+            if (dt == 4) { p.delayTime = 0; p.delayTimeC = 60; p.delayTimeR = 72; }
+            return renderImpulse(p, 24000, leftOnly);
+        };
+        const auto d0 = runDly(0), d1 = runDly(1), d2 = runDly(2), d3 = runDly(3, true), d4 = runDly(4);
+        check(maxDiff(d0, d1) > 0.05 && maxDiff(d1, d2) > 0.005 && maxDiff(d0, d4) > 0.05,
+              "MDSP Delay modes 0 (LCR), 1 (L/R), 2 (Echo), and 4 (Tempo) produce distinct responses");
+        double d3RightEnergy = 0.0;
+        for (size_t i = 2000; i < d3.size(); ++i) d3RightEnergy = std::max(d3RightEnergy, double(std::fabs(d3[i].second)));
+        check(d3RightEnergy > 0.01, "MDSP Cross Delay (3) feeds left impulse into right feedback channel");
+
+        // (c) Reverb types 0..7 distinct + Connect 0 (Serial) vs 1 (Parallel) vs 2 (r-off) vs 3 (d-off)
+        std::vector<std::vector<std::pair<float, float>>> revIRs(8);
+        for (uint8_t rt = 0; rt < 8; ++rt) {
+            MdspEffects::Params p{}; p.enabled = true; p.revType = rt; p.revLvl = 90; p.revTime = 30;
+            revIRs[rt] = renderImpulse(p, 12000);
+        }
+        bool revsDistinct = true;
+        for (uint8_t a = 0; a < 8; ++a) {
+            for (uint8_t b = uint8_t(a + 1); b < 8; ++b) {
+                if (maxDiff(revIRs[a], revIRs[b]) < 1e-3) revsDistinct = false;
+            }
+        }
+        check(revsDistinct, "MDSP Reverb types 0..7 all produce distinct impulse responses");
+
+        MdspEffects::Params pDlyOnly{}; pDlyOnly.enabled = true; pDlyOnly.fxConnect = 1;
+        pDlyOnly.delayType = 1; pDlyOnly.delayLvl = 100; pDlyOnly.delayTime = 300; pDlyOnly.delayTimeR = 450; pDlyOnly.delayFb = 120;
+        MdspEffects::Params pRevOnly{}; pRevOnly.enabled = true; pRevOnly.fxConnect = 1;
+        pRevOnly.revType = 0; pRevOnly.revLvl = 90; pRevOnly.revTime = 30;
+        MdspEffects::Params pPara = pDlyOnly; pPara.revType = 0; pPara.revLvl = 90; pPara.revTime = 30; pPara.fxConnect = 1;
+        MdspEffects::Params pSeri = pPara; pSeri.fxConnect = 0;
+        const auto irD = renderImpulse(pDlyOnly, 12000);
+        const auto irR = renderImpulse(pRevOnly, 12000);
+        const auto irP = renderImpulse(pPara, 12000);
+        const auto irS = renderImpulse(pSeri, 12000);
+        double paraLeak = 0.0;
+        for (size_t i = 0; i < irP.size(); ++i) {
+            double dryX = (i == 0) ? 0.6 : 0.0;
+            double expL = (irD[i].first - dryX) + (irR[i].first - dryX) + dryX;
+            double expR = (irD[i].second - dryX) + (irR[i].second - dryX) + dryX;
+            paraLeak = std::max(paraLeak, std::max(std::fabs(irP[i].first - expL), std::fabs(irP[i].second - expR)));
+        }
+        check(paraLeak < 1e-4, "MDSP Parallel mode (fxConnect=1) has zero delay->reverb bleed");
+        const double serDiff = maxDiff(irS, irP);
+        std::printf("  MDSP serial vs parallel maxDiff=%.5f (paraLeak=%.6f)\n", serDiff, paraLeak);
+        check(serDiff > 0.001, "MDSP Serial mode (fxConnect=0) feeds delay into reverb");
+        MdspEffects::Params pROff = pPara; pROff.fxConnect = 2;
+        MdspEffects::Params pDOff = pPara; pDOff.fxConnect = 3;
+        check(maxDiff(renderImpulse(pROff, 12000), irD) < 1e-5, "MDSP fxConnect=2 (r-off) mutes reverb");
+        check(maxDiff(renderImpulse(pDOff, 12000), irR) < 1e-5, "MDSP fxConnect=3 (d-off) mutes delay");
+
+        // (d) EQ frequency & MidQ shift frequency response
+        auto measureDb = [&](const MdspEffects::Params& p, double hz) {
+            const auto out = renderSine(p, hz, 8192);
+            return 20.0 * std::log10(std::max(1e-9, rmsTail(out, 4096) / (0.4 / std::sqrt(2.0))));
+        };
+        MdspEffects::Params eqL1{}; eqL1.enabled = true; eqL1.eqLowFreq = 14; eqL1.eqLowGain = 12; // 100 Hz
+        MdspEffects::Params eqL2 = eqL1; eqL2.eqLowFreq = 30; // 630 Hz
+        check(measureDb(eqL2, 400.0) - measureDb(eqL1, 400.0) > 4.0, "MDSP EQ LowFreq shifts low-shelf response");
+        MdspEffects::Params eqM1{}; eqM1.enabled = true; eqM1.eqMidFreq = 28; eqM1.eqMidGain = 12; eqM1.eqMidQ = 10; // 500 Hz
+        MdspEffects::Params eqM2 = eqM1; eqM2.eqMidFreq = 40; // 2 kHz
+        MdspEffects::Params eqMQ = eqM1; eqMQ.eqMidQ = 100; // narrow Q=10.0
+        check(measureDb(eqM2, 2000.0) - measureDb(eqM1, 2000.0) > 6.0, "MDSP EQ MidFreq shifts peaking band response");
+        check(measureDb(eqM1, 750.0) - measureDb(eqMQ, 750.0) > 3.0, "MDSP EQ MidQ narrows peaking bandwidth");
+        MdspEffects::Params eqH1{}; eqH1.enabled = true; eqH1.eqHiFreq = 38; eqH1.eqHiGain = 12; // 1.6 kHz
+        MdspEffects::Params eqH2 = eqH1; eqH2.eqHiFreq = 54; // 10 kHz
+        check(measureDb(eqH1, 3000.0) - measureDb(eqH2, 3000.0) > 4.0, "MDSP EQ HiFreq shifts high-shelf response");
+
+        // Regression AN1x-F3: H83002 pushSci1RxByte() sets SSR1.ORER (0x20) on overrun when SCR1.RE=1
+        {
+            cpu.reset();
+            auto s = cpu.captureState();
+            s.sfr[0xBA] = 0x10u; // SCR1.RE = 1
+            s.sfr[0xBC] = 0x84u; // SSR1 clear error flags
+            cpu.restoreState(s);
+            for (int i = 0; i < 260; ++i) cpu.pushSci1RxByte(uint8_t(i & 0x7Fu));
+            check((cpu.captureState().sfr[0xBC] & 0x20u) != 0, "H83002 pushSci1RxByte() sets SSR1.ORER on >256 B overrun with RE=1");
+
+            cpu.reset();
+            s = cpu.captureState();
+            s.sfr[0xBA] = 0x00u; // SCR1.RE = 0
+            s.sfr[0xBC] = 0x84u;
+            cpu.restoreState(s);
+            for (int i = 0; i < 260; ++i) cpu.pushSci1RxByte(uint8_t(i & 0x7Fu));
+            check((cpu.captureState().sfr[0xBC] & 0x20u) == 0, "H83002 pushSci1RxByte() does not set ORER when RE=0");
+        }
+
+        // Regression AN1x-F3: 1,953-byte AN1x voice bulk dump streamed in 128 B / 50 ms chunks drops 0 bytes
+        {
+            AN1xBoard syxBoard;
+            syxBoard.loadRom(romData.data(), romData.size());
+            syxBoard.bootToReady(265000);
+            uint8_t voiceRaw[AN1xBoard::kVoiceSramSize]{};
+            syxBoard.readFactoryVoice(7, voiceRaw);
+            const char* tagName = "ChunkTest ";
+            std::memcpy(voiceRaw, tagName, 10);
+            std::vector<uint8_t> frame(1953u, 0u);
+            frame[0] = 0xF0u; frame[1] = 0x43u; frame[2] = 0x00u; frame[3] = 0x5Cu;
+            frame[4] = 0x0Fu; frame[5] = 0x16u; frame[6] = 0x11u; frame[7] = 0x00u; frame[8] = 0x00u;
+            std::memcpy(frame.data() + 9u, voiceRaw, 104u);
+            for (size_t i = 0; i < 768u; ++i) {
+                frame[9u + 104u + 2u * i]      = uint8_t((voiceRaw[104u + i] >> 7) & 1u);
+                frame[9u + 104u + 2u * i + 1u] = uint8_t(voiceRaw[104u + i] & 0x7Fu);
+            }
+            const size_t s1Wire = 9u + 104u + 768u * 2u;
+            std::memcpy(frame.data() + s1Wire, voiceRaw + 0x0368u, AN1xBoard::kSceneSize);
+            std::memcpy(frame.data() + s1Wire + AN1xBoard::kSceneSize, voiceRaw + 0x03DCu, AN1xBoard::kSceneSize);
+            std::memcpy(frame.data() + s1Wire + 2u * AN1xBoard::kSceneSize, voiceRaw + 0x0450u, AN1xBoard::kStepSeqSize);
+            uint32_t sum = 0;
+            for (size_t i = 4; i < frame.size() - 2; ++i) sum += frame[i];
+            frame[frame.size() - 2] = uint8_t((128u - (sum & 0x7Fu)) & 0x7Fu);
+            frame[frame.size() - 1] = 0xF7u;
+
+            float sl = 0.0f, sr = 0.0f;
+            for (size_t pos = 0; pos < frame.size(); pos += 128u) {
+                const size_t chunk = std::min<size_t>(128u, frame.size() - pos);
+                syxBoard.sendMidiMessage(frame.data() + pos, chunk);
+                for (int i = 0; i < int(AN1xBoard::kInternalSr * 0.050); ++i) syxBoard.stepSample48k(sl, sr);
+            }
+            for (int i = 0; i < int(AN1xBoard::kInternalSr * 0.120); ++i) syxBoard.stepSample48k(sl, sr);
+            const uint8_t ssr1 = syxBoard.getCpu().captureState().sfr[0xBC];
+            const std::string slot0 = syxBoard.getVoiceName(0);
+            std::printf("  Chunked 1953 B SysEx -> slot0='%s' SSR1=0x%02X\n", slot0.c_str(), ssr1);
+            check((ssr1 & 0x20u) == 0 && slot0.find("ChunkTest") != std::string::npos,
+                  "Chunked 1,953 B AN1x SysEx imports into slot 0 with SSR1.ORER=0");
+        }
+
+        // Regression AN1x-F4: DC blocker pole 0.9992879 at 44.1 kHz equals 5.00 Hz
+        const double dcFc = -AN1xBoard::kInternalSr * std::log(0.9992879) / (2.0 * 3.14159265358979323846);
+        check(std::fabs(dcFc - 5.0) < 0.01, "AN1xBoard 5 Hz DC blocker pole matches 44.1 kHz within 0.01 Hz");
     }
 
     std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);

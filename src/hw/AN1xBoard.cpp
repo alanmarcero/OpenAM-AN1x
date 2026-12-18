@@ -426,33 +426,95 @@ void AN1xBoard::decayMeters() {
 
 void AN1xBoard::syncEffectsFromSram() {
     // Sync authentic Yamaha AN1x Voice Common FX parameters from live Edit Buffer @ 0x229100
+    auto readU14 = [](const uint8_t* ptr) noexcept -> uint16_t {
+        return uint16_t((uint16_t(ptr[0] & 0x7Fu) << 7) | uint16_t(ptr[1] & 0x7Fu));
+    };
+
     const uint8_t* c = sram_.data() + 0x29100u;
     MdspEffects::Params p{};
     p.enabled = fxEnabled_;
 
-    // Variation Effect (+0x1A = Type 0..13 -> MdspEffects 1..14, +0x1D = P1, +0x1F = P2, +0x23 = Dry/Wet)
-    uint8_t vType = c[0x1A];
-    uint8_t vWet  = c[0x23];
-    p.variType = (vWet > 0 && vType < 14) ? uint8_t(vType + 1) : 0;
-    p.variWet  = vWet;
-    p.variP1   = c[0x1D];
-    p.variP2   = c[0x1F];
+    // Variation Effect (+0x1A = Type 0..13 -> MdspEffects 1..14, +0x1C..+0x27 = 14-bit P1..P6).
+    // +0x23 is only the low 7 bits of P4 (not a universal Dry/Wet byte), so never gate on it.
+    const uint8_t vType = c[0x1A];
+    uint16_t vp[6]{};
+    for (int i = 0; i < 6; ++i) vp[i] = readU14(c + 0x1C + 2 * i);
+    p.variType = (vType < 14) ? uint8_t(vType + 1) : 0;
+    p.variP1   = vp[0];
+    p.variP2   = vp[1];
+    p.variP3   = vp[2];
+    p.variP4   = vp[3];
+    p.variP5   = vp[4];
+    if (vType == 8) {
+        // Aural Exciter: P3 is Mix Level (0..100)
+        p.variWet = uint8_t((std::min<uint16_t>(vp[2], 100u) * 127u) / 100u);
+    } else if (vType <= 4 || vType == 7) {
+        // Chorus1/2, Flanger, Symphonic, Phaser, Pitch Change
+        p.variWet = 64u;
+    } else {
+        // AutoPan, Rotary, Compressor, Wah, Distortion, Overdrive, AmpSim (insert)
+        p.variWet = 127u;
+    }
+    if (vType == 11 || vType == 12) {
+        p.variOut = uint8_t(std::min<uint16_t>(vp[5], 100u));
+    } else if (vType == 13) {
+        p.variOut = uint8_t(std::min<uint16_t>(vp[3], 100u));
+    }
 
-    // Stereo 3-Band EQ (+0x29 Low, +0x2B Mid, +0x2E High; 0x40 = 0 dB)
+    // Stereo 3-Band EQ (+0x28 LowFrq, +0x29 LowGain, +0x2A MidFrq, +0x2B MidGain, +0x2C MidReso, +0x2D HiFrq, +0x2E HiGain)
+    p.eqLowFreq = c[0x28];
     p.eqLowGain = int8_t(std::clamp(int(c[0x29]) - 64, -12, 12));
+    p.eqMidFreq = c[0x2A];
     p.eqMidGain = int8_t(std::clamp(int(c[0x2B]) - 64, -12, 12));
+    p.eqMidQ    = c[0x2C];
+    p.eqHiFreq  = c[0x2D];
     p.eqHiGain  = int8_t(std::clamp(int(c[0x2E]) - 64, -12, 12));
 
-    // Stereo Delay (+0x30 Type, +0x31 Return Level, +0x33 Time, +0x35 Feedback)
+    // Delay/Reverb Connect (+0x2F: 0=seri, 1=para, 2=r-off, 3=d-off; verified against ROM 0x0F24EA / 0x03A594)
+    p.fxConnect = c[0x2F];
+
+    // Stereo Delay (+0x30 Type, +0x31 Return Level, +0x32..+0x3F = seven 14-bit 7+7 DP[0..6])
     p.delayType = c[0x30];
     p.delayLvl  = c[0x31];
-    p.delayTime = c[0x33];
-    p.delayFb   = c[0x35];
+    uint16_t dp[7]{};
+    for (int i = 0; i < 7; ++i) dp[i] = readU14(c + 0x32 + 2 * i);
+    p.delayTime = dp[0];
+    switch (p.delayType) {
+        case 0: // LCR: DP0=L, DP1=R, DP2=C, DP3=C Level, DP4=FB (0..198, 99=0%)
+            p.delayTimeR     = dp[1];
+            p.delayTimeC     = dp[2];
+            p.delayCenterLvl = uint8_t(std::min<uint16_t>(dp[3], 100u));
+            p.delayFb        = uint8_t(std::min<uint16_t>(dp[4], 198u));
+            p.delayFbR       = p.delayFb;
+            break;
+        case 1: // L/R: DP0=L, DP1=R, DP4=FB (0..198, 99=0%)
+            p.delayTimeR     = dp[1];
+            p.delayFb        = uint8_t(std::min<uint16_t>(dp[4], 198u));
+            p.delayFbR       = p.delayFb;
+            break;
+        case 2: // Echo: DP0=L, DP1=L FB, DP2=R, DP3=R FB
+        case 3: // Cross: DP0=L->R, DP1=L->R FB, DP2=R->L, DP3=R->L FB
+            p.delayTimeR     = dp[2];
+            p.delayFb        = uint8_t(std::min<uint16_t>(dp[1], 198u));
+            p.delayFbR       = uint8_t(std::min<uint16_t>(dp[3], 198u));
+            break;
+        case 4: // Tempo: DP0=Ref Dly (0..10), DP1=Lch Diff, DP2=Rch Diff, DP3=FB
+            p.delayTimeC     = dp[1];
+            p.delayTimeR     = dp[2];
+            p.delayFb        = uint8_t(std::min<uint16_t>(dp[3], 198u));
+            p.delayFbR       = p.delayFb;
+            break;
+        default:
+            p.delayTimeR     = dp[1];
+            p.delayFb        = uint8_t(std::min<uint16_t>(dp[4], 198u));
+            p.delayFbR       = p.delayFb;
+            break;
+    }
 
-    // Stereo Reverb (+0x3A Type, +0x3B Return Level, +0x3F Time)
-    p.revType = c[0x3A];
-    p.revLvl  = c[0x3B];
-    p.revTime = c[0x3F];
+    // Stereo Reverb (+0x40 Type 0..7, +0x41 Return Level, +0x42..+0x43 = 14-bit RP[0] Rev Time 0..69)
+    p.revType = c[0x40];
+    p.revLvl  = c[0x41];
+    p.revTime = uint8_t(std::min<uint16_t>(readU14(c + 0x42), 69u));
 
     mdsp_.setParams(p);
 }
@@ -502,8 +564,8 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
     float fxL = sumL, fxR = sumR;
     mdsp_.processSample(sumL, sumR, fxL, fxR);
 
-    // Analog output AC-coupling DC blocker (~5 Hz HPF at 48 kHz; exp(-2*pi*5/48000))
-    constexpr float kDcR = 0.9993457f;
+    // Analog output AC-coupling DC blocker (~5 Hz HPF at 44.1 kHz; exp(-2*pi*5/44100))
+    constexpr float kDcR = 0.9992879f;
     float dcL = fxL - dcX1L_ + kDcR * dcY1L_;
     float dcR = fxR - dcX1R_ + kDcR * dcY1R_;
     if (dcL > -1e-20f && dcL < 1e-20f) dcL = 0.0f;

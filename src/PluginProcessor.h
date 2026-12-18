@@ -212,6 +212,7 @@ private:
     void refreshSnapshotLocked();
     void setToastLocked(const juce::String& msg);
     void advanceOfflineMsLocked(double ms);
+    void sendMidiChunkedLocked(const uint8_t* data, size_t len);
     bool loadVoiceIntoEditBuffer(const std::array<uint8_t, openan1x::AN1xBoard::kVoiceSramSize>& voice,
                                  int slot, const juce::String& name);
     juce::MemoryBlock capturePatchStateBlock();
