@@ -26,6 +26,8 @@ class AN1xBoard : public H8Bus {
 public:
     static constexpr size_t kRomSize     = 1024 * 1024; // 1 MiB
     static constexpr size_t kSramSize    = 256 * 1024;  // 256 KiB
+    static constexpr size_t kFactoryVoicesRomOffset = 0x06CDA0u;
+    static constexpr size_t kVoiceSramSize          = 0x0496u;
     // Yamaha AN1x master DSP crystal = 22.5792 MHz / 512 steps = 44,100 Hz
     static constexpr double kInternalSr  = 44100.0;
     static constexpr double kCpuPerSamp  = H83002::kClockHz / kInternalSr; // 362.8118...
@@ -155,6 +157,8 @@ public:
     int         getCurrentVoiceNumber() const;
     std::string getCurrentVoiceName() const;
     std::string getVoiceName(int voice0to127) const;
+    std::string getFactoryVoiceName(int voice0to127) const;
+    bool        readFactoryVoice(int voice0to127, uint8_t* out1174) const;
     uint8_t     getDualVop3Flag() const { return sram_[0x3CBC3u]; }
 
     // Audio gain / diagnostics

@@ -113,7 +113,7 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     // UI -> Hardware actions (lock-free on audio path)
-    bool loadRomFromFile(const juce::File& file, bool persistPath = true);
+    bool loadRomFromFile(const juce::File& file, bool persistPath = true, bool seedDefaultBank = true);
     bool loadSysexFromFile(const juce::File& file);
     bool loadAn1File(const juce::File& file);
     bool exportCurrentVoiceSysex(const juce::File& file);
@@ -212,7 +212,8 @@ private:
     void refreshSnapshotLocked();
     void setToastLocked(const juce::String& msg);
     void advanceOfflineMsLocked(double ms);
-    bool loadBundledVoice(int slot);
+    bool loadVoiceIntoEditBuffer(const std::array<uint8_t, openan1x::AN1xBoard::kVoiceSramSize>& voice,
+                                 int slot, const juce::String& name);
     juce::MemoryBlock capturePatchStateBlock();
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 

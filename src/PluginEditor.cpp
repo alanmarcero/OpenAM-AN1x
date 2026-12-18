@@ -1831,6 +1831,7 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     else
         setSize(kWidth, kHeight);
 
+    syncFromProcessor();
     startTimerHz(30);
 }
 

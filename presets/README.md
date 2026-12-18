@@ -25,7 +25,7 @@ F0 43 00 5C 0F 16 11 <slot> 00 <1,942 data bytes> <checksum> F7
 
 ## Usage in OpenAM-AN1x
 
-`Alan_M_AN1x_Bank_A.syx` is embedded into OpenAM-AN1x at build time and appears as the read-only **Alan M Bank A** bank at the top of the Patch Browser. A user-supplied 1 MB Yamaha AN1x OS v1.04 ROM is still required to load and play voices; clicking a patch loads only that single voice into the emulator's active edit buffer without overwriting the 128-voice SRAM bank.
+`Alan_M_AN1x_Bank_A.syx` is embedded into OpenAM-AN1x at build time, seeded into the 128-voice SRAM bank on a fresh ROM load (starting at `001 BA AlwsMog`, unless restored session or DAW state provides SRAM), and listed as the read-only **Alan M Bank A** bank at the top of the Patch Browser. A user-supplied 1 MB Yamaha AN1x OS v1.04 ROM is still required to load and play voices. The 128 Yamaha factory ROM voices remain available in the read-only **AN1x Factory ROM (128 Voices)** bank and via **FACTORY** reset; clicking a patch from either read-only bank loads only that single voice into the active edit buffer without overwriting a different 128-voice SRAM bank.
 
 ## Notice
 

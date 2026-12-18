@@ -77,8 +77,8 @@ void AN1xBoard::reset(bool preserveNvram) {
         //   0x2298DA / 0x22AEF8: System Setup (0x1E bytes from ROM 0x09B130)
         //   0x2298F6 = 0x5A (valid NVRAM marker)
         if (romLoaded_ && rom_.size() >= 0x09B150u) {
-            constexpr size_t kVoicesRomOff = 0x06CDA0u;
-            constexpr size_t kVoicesLen    = 128u * 0x0496u; // 0x24B00
+            constexpr size_t kVoicesRomOff = kFactoryVoicesRomOffset;
+            constexpr size_t kVoicesLen    = 128u * kVoiceSramSize; // 0x24B00
             constexpr size_t kPatsRomOff   = 0x0918A0u;
             constexpr size_t kPatsLen      = 128u * 0x0046u; // 0x02300
             std::memcpy(sram_.data() + 0x000000u, rom_.data() + kVoicesRomOff, kVoicesLen);
@@ -372,6 +372,27 @@ std::string AN1xBoard::getVoiceName(int voice0to127) const {
         name[size_t(i)] = (ch >= 0x20 && ch < 0x7F) ? char(ch) : ' ';
     }
     return name;
+}
+
+std::string AN1xBoard::getFactoryVoiceName(int voice0to127) const {
+    if (!romLoaded_ || rom_.size() < kFactoryVoicesRomOffset + 128u * kVoiceSramSize) return {};
+    const int idx = std::clamp(voice0to127, 0, 127);
+    const size_t off = kFactoryVoicesRomOffset + size_t(idx) * kVoiceSramSize;
+    std::string name(10, ' ');
+    for (int i = 0; i < 10; ++i) {
+        const uint8_t ch = rom_[off + size_t(i)];
+        name[size_t(i)] = (ch >= 0x20 && ch < 0x7F) ? char(ch) : ' ';
+    }
+    return name;
+}
+
+bool AN1xBoard::readFactoryVoice(int voice0to127, uint8_t* out1174) const {
+    if (!out1174 || voice0to127 < 0 || voice0to127 >= 128
+        || !romLoaded_ || rom_.size() < kFactoryVoicesRomOffset + 128u * kVoiceSramSize) {
+        return false;
+    }
+    std::memcpy(out1174, rom_.data() + kFactoryVoicesRomOffset + size_t(voice0to127) * kVoiceSramSize, kVoiceSramSize);
+    return true;
 }
 
 std::string AN1xBoard::getCurrentVoiceName() const {
