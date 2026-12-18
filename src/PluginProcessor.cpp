@@ -658,7 +658,8 @@ const juce::String OpenAN1xProcessor::getProgramName(int index) {
     if (!board_.isRomLoaded())
         return juce::String::formatted("%03d (No ROM)", std::clamp(index, 0, 127) + 1);
     const int idx = std::clamp(index, 0, 127);
-    return juce::String::formatted("%03d %s", idx + 1, board_.getVoiceName(idx).c_str()).trimEnd();
+    // Not formatted("%s"): Windows _vsnwprintf reads a char* %s argument as UTF-16.
+    return (juce::String::formatted("%03d ", idx + 1) + juce::String(board_.getVoiceName(idx))).trimEnd();
 }
 
 std::vector<juce::String> OpenAN1xProcessor::getAllVoiceNames() const {
@@ -667,7 +668,7 @@ std::vector<juce::String> OpenAN1xProcessor::getAllVoiceNames() const {
     names.reserve(128);
     for (int i = 0; i < 128; ++i) {
         if (board_.isRomLoaded())
-            names.push_back(juce::String::formatted("%03d  %s", i + 1, board_.getVoiceName(i).c_str()).trimEnd());
+            names.push_back((juce::String::formatted("%03d  ", i + 1) + juce::String(board_.getVoiceName(i))).trimEnd());
         else
             names.push_back(juce::String::formatted("%03d  ---", i + 1));
     }

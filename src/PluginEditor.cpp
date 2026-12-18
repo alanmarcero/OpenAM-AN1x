@@ -1914,7 +1914,7 @@ void OpenAN1xEditor::syncFromProcessor() {
     const auto st = processor_.getUiSnapshot();
     const auto& ext = processor_.getExtendedSettings();
     const auto label = st.romLoaded
-        ? juce::String::formatted("%03d %s", st.currentVoice + 1, st.currentVoiceName.toRawUTF8())
+        ? juce::String::formatted("%03d ", st.currentVoice + 1) + st.currentVoiceName
         : juce::String("AN1x Standby");
     suiteToolbar_->setPatchDisplay(label, processor_.isPatchDirty());
     suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
