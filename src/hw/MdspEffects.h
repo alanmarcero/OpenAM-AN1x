@@ -17,21 +17,34 @@ public:
 
     // Live high-level effect parameters read from AN1x active voice common memory
     struct Params {
-        uint8_t variType  = 0;  // 0=Thru, 1=Chorus1, 2=Chorus2, 3=Flanger, 4=Symphonic, 5=Phaser, 6=AutoPan, 7=Rotary, 8=Pitch, 9=Exciter, 10=Comp, 11=Wah, 12=Dist, 13=Overdrive, 14=AmpSim
-        uint8_t variWet   = 0;  // 0..127 (Dry/Wet)
-        uint8_t variP1    = 40; // Speed / Drive / Rate
-        uint8_t variP2    = 40; // Depth / Feedback
-        uint8_t delayType = 0;  // 0=LCR, 1=L/R, 2=Echo, 3=Cross, 4=Tempo
-        uint8_t delayTime = 40; // 0..127
-        uint8_t delayFb   = 40; // 0..127 (64 = 0%)
-        uint8_t delayLvl  = 0;  // 0..127
-        uint8_t revType   = 0;  // 0=Hall1, 1=Hall2, 2=Room1..3, 5=Stage1..2, 7=Plate
-        uint8_t revTime   = 40; // 0..127
-        uint8_t revLvl    = 0;  // 0..127
-        int8_t  eqLowGain = 0;  // -12..+12 dB
-        int8_t  eqMidGain = 0;  // -12..+12 dB
-        int8_t  eqHiGain  = 0;  // -12..+12 dB
-        bool    enabled   = true;
+        uint8_t  variType       = 0;   // 0=Thru, 1=Chorus1, 2=Chorus2, 3=Flanger, 4=Symphonic, 5=Phaser, 6=AutoPan, 7=Rotary, 8=Pitch, 9=Exciter, 10=Comp, 11=Wah, 12=Dist, 13=Overdrive, 14=AmpSim
+        uint8_t  variWet        = 0;   // 0..127 (Dry/Wet)
+        uint16_t variP1         = 40;  // Raw 14-bit P1 (algorithm-dependent)
+        uint16_t variP2         = 40;  // Raw 14-bit P2 (algorithm-dependent)
+        uint16_t variP3         = 0;   // Raw 14-bit P3 (algorithm-dependent)
+        uint16_t variP4         = 0;   // Raw 14-bit P4 (algorithm-dependent)
+        uint16_t variP5         = 0;   // Raw 14-bit P5 (algorithm-dependent)
+        uint8_t  variOut        = 100; // Out Level 0..100 (Dist/Overdrive/AmpSim)
+        uint8_t  fxConnect      = 0;   // Hardware +0x2F: 0=Serial (Dly->Rev), 1=Parallel, 2=RevOff, 3=DlyOff
+        uint8_t  delayType      = 0;   // 0=LCR, 1=L/R, 2=Echo, 3=Cross, 4=Tempo
+        uint16_t delayTime      = 400; // Primary/L delay DP[0] (0..6599 in 0.1 ms; note div 0..10 for Tempo)
+        uint16_t delayTimeR     = 400; // R delay (0.1 ms) or Rch Diff (44..84) for Tempo
+        uint16_t delayTimeC     = 400; // C delay (0.1 ms, LCR) or Lch Diff (44..84) for Tempo
+        uint8_t  delayCenterLvl = 0;   // LCR Center tap level DP[3] (0..100)
+        uint8_t  delayFb        = 99;  // Primary/L FB (0..198, 99 = 0%)
+        uint8_t  delayFbR       = 99;  // R FB for Echo/Cross (0..198, 99 = 0%)
+        uint8_t  delayLvl       = 0;   // Return level 0..127
+        uint8_t  revType        = 0;   // 0=Hall1, 1=Hall2, 2=Hall3, 3=Room1, 4=Room2, 5=Stage1, 6=Stage2, 7=Plate
+        uint8_t  revTime        = 25;  // RP[0] (0..69)
+        uint8_t  revLvl         = 0;   // Return level 0..127
+        uint8_t  eqLowFreq      = 20;  // +0x28 index into AN1x 20 Hz..20 kHz table (20 = 200 Hz)
+        int8_t   eqLowGain      = 0;   // -12..+12 dB
+        uint8_t  eqMidFreq      = 34;  // +0x2A index (34 = 1.0 kHz)
+        int8_t   eqMidGain      = 0;   // -12..+12 dB
+        uint8_t  eqMidQ         = 10;  // +0x2C raw MidReso (10..120 -> Q 1.0..12.0)
+        uint8_t  eqHiFreq       = 46;  // +0x2D index (46 = 4.0 kHz)
+        int8_t   eqHiGain       = 0;   // -12..+12 dB
+        bool     enabled        = true;
     };
 
     MdspEffects();
@@ -60,13 +73,24 @@ private:
 
     Params params_{};
 
-    // Variation FX state (Chorus/Flanger/Symphonic/Phaser/AutoPan/Overdrive)
+    // Variation FX state (Chorus/Flanger/Symphonic/Phaser/AutoPan/Rotary/Pitch/Exciter/Comp/Wah/Dist/OD/AmpSim)
     std::vector<float> modBufL_, modBufR_;
     int   modWriteIdx_ = 0;
     float lfoPhase_    = 0.0f;
+    float rotHornPhase_ = 0.0f;
+    float rotDrumPhase_ = 0.0f;
+    float rotLpL_ = 0.0f, rotLpR_ = 0.0f;
+    float pitchPhase_  = 0.0f;
+    float modFbL_ = 0.0f, modFbR_ = 0.0f;
     float phaserAp_[4][2] = {};
+    float phaserFbL_ = 0.0f, phaserFbR_ = 0.0f;
+    float excHpL_ = 0.0f, excHpR_ = 0.0f;
+    float compEnv_ = 0.0f;
+    float wahEnv_ = 0.0f;
+    float wahLp_[2] = {}, wahBp_[2] = {};
+    float drvLp_[2][2] = {};
 
-    // Stereo Delay state (up to 1.5s @ 48 kHz)
+    // Stereo Delay state (up to ~1.48s @ 44.1 kHz)
     std::vector<float> dlyBufL_, dlyBufR_;
     int   dlyWriteIdx_ = 0;
     float dlyLpL_ = 0.0f, dlyLpR_ = 0.0f;
@@ -75,18 +99,26 @@ private:
     static constexpr int kNumCombs = 4;
     static constexpr int kNumAllp  = 2;
     std::vector<float> combL_[kNumCombs], combR_[kNumCombs];
+    int   combLenL_[kNumCombs] = {}, combLenR_[kNumCombs] = {};
     int   combIdxL_[kNumCombs] = {}, combIdxR_[kNumCombs] = {};
     float combLpL_[kNumCombs]  = {}, combLpR_[kNumCombs]  = {};
     std::vector<float> allpL_[kNumAllp], allpR_[kNumAllp];
+    int   allpLenL_[kNumAllp]  = {}, allpLenR_[kNumAllp]  = {};
     int   allpIdxL_[kNumAllp]  = {}, allpIdxR_[kNumAllp]  = {};
 
-    // 3-band EQ biquad state
-    float eqLowState_[2][2] = {};
-    float eqHiState_[2][2]  = {};
-    float lowGainLin_ = 1.0f;
-    float midGainLin_ = 1.0f;
-    float hiGainLin_  = 1.0f;
+    // 3-band parametric EQ biquads (low shelf, peaking mid, high shelf)
+    struct Biquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1[2] = {}, z2[2] = {};
+        void resetState() { z1[0] = z1[1] = z2[0] = z2[1] = 0.0f; }
+        float process(int ch, float x);
+    };
+    Biquad eqLow_{};
+    Biquad eqMid_{};
+    Biquad eqHi_{};
 
+    void updateReverbLengths();
+    void updateEqCoeffs();
     static float readInterp(const std::vector<float>& buf, int writeIdx, float delaySamples);
 };
 

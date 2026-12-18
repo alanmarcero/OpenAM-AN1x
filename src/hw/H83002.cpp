@@ -128,6 +128,11 @@ void H83002::pushSci1RxByte(uint8_t byte) {
         sci1RxBuf_[sci1RxTail_] = byte;
         sci1RxTail_ = uint8_t(sci1RxTail_ + 1);
         ++sci1RxCount_;
+        return;
+    }
+    // HD6413002 SSR1.ORER (bit 5) latches receive overrun when SCR1.RE (bit 4) is enabled
+    if ((sfr_[0xBA] & 0x10u) != 0) {
+        sfr_[0xBC] |= 0x20u;
     }
 }
 

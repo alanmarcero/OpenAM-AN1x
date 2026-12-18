@@ -972,6 +972,16 @@ void OpenAN1xProcessor::autoDiscoverAndLoadRom() {
     }
 }
 
+void OpenAN1xProcessor::sendMidiChunkedLocked(const uint8_t* data, size_t len) {
+    size_t pos = 0;
+    while (pos < len) {
+        const size_t chunk = std::min<size_t>(128, len - pos);
+        board_.sendMidiMessage(data + pos, chunk);
+        advanceOfflineMsLocked(50.0); // 128 B at 31,250 bps takes 40.96 ms; keep 256 B SCI1 RX FIFO clear
+        pos += chunk;
+    }
+}
+
 bool OpenAN1xProcessor::loadSysexFromFile(const juce::File& file) {
     juce::MemoryBlock mb;
     if (!file.existsAsFile() || !file.loadFileAsData(mb) || mb.getSize() < 6) return false;
@@ -983,13 +993,7 @@ bool OpenAN1xProcessor::loadSysexFromFile(const juce::File& file) {
             refreshSnapshotLocked();
             return false;
         }
-        size_t pos = 0;
-        while (pos < mb.getSize()) {
-            const size_t chunk = std::min<size_t>(128, mb.getSize() - pos);
-            board_.sendMidiMessage(bytes + pos, chunk);
-            advanceOfflineMsLocked(50.0); // 128 B at 31,250 bps takes 40.96 ms; keep 256 B SCI1 RX FIFO clear
-            pos += chunk;
-        }
+        sendMidiChunkedLocked(bytes, mb.getSize());
         advanceOfflineMsLocked(120.0);
         setToastLocked("Imported SysEx: " + file.getFileName());
         refreshSnapshotLocked();
@@ -1024,8 +1028,7 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
     if (!syxRanges.empty()) {
         for (const auto& [off, len] : syxRanges) {
             if (board_.isRomLoaded()) {
-                board_.sendMidiMessage(data + off, len);
-                advanceOfflineMsLocked(25.0);
+                sendMidiChunkedLocked(data + off, len);
             }
         }
         if (board_.isRomLoaded()) advanceOfflineMsLocked(100.0);
