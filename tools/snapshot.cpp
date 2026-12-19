@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <thread>
 
 static int gFails = 0;
 static void check(bool ok, const char* msg) {
@@ -560,6 +561,180 @@ static void verifyLayoutInvariants(OpenAN1xEditor& ed) {
     check(resizeOk, "Editor resizes cleanly across 65%, 75%, 100%, 125%, and 150%");
 }
 
+// Host-style stuck-note checks: drive processBlock like a DAW and require silence once
+// every note is released. They need the real firmware ROM in OPENAN1X_TEST_ROM.
+static constexpr int kHostBlock = 256;
+static constexpr float kSilence = 1.0e-4f;
+static constexpr int kChord10[10] = { 48, 52, 55, 59, 60, 64, 67, 71, 72, 76 };
+
+static float renderReleaseTail(OpenAN1xProcessor& proc, double seconds) {
+    juce::AudioBuffer<float> buf(2, kHostBlock);
+    const int blocks = int(seconds * 48000.0 / kHostBlock);
+    float tailPeak = 0.0f;
+    for (int b = 0; b < blocks; ++b) {
+        juce::MidiBuffer none;
+        proc.processBlock(buf, none);
+        if (b >= blocks - 20) tailPeak = juce::jmax(tailPeak, buf.getMagnitude(0, kHostBlock));
+    }
+    return tailPeak;
+}
+
+static void processWithMidi(OpenAN1xProcessor& proc, juce::MidiBuffer& midi, int numSamples) {
+    juce::AudioBuffer<float> buf(2, numSamples);
+    proc.processBlock(buf, midi);
+}
+
+static void playNotes(OpenAN1xProcessor& proc, std::initializer_list<int> notes, bool on, int channel = 1) {
+    juce::MidiBuffer midi;
+    for (int n : notes)
+        midi.addEvent(on ? juce::MidiMessage::noteOn(channel, n, juce::uint8(100)) : juce::MidiMessage::noteOff(channel, n), 0);
+    processWithMidi(proc, midi, kHostBlock);
+}
+
+static void checkReleased(OpenAN1xProcessor& proc, const char* what) {
+    const float tail = renderReleaseTail(proc, 3.0);
+    std::printf("  %s: tail peak %.6f\n", what, tail);
+    check(tail < kSilence, what);
+    proc.sendAllNotesOff();
+    renderReleaseTail(proc, 1.0);
+}
+
+static void verifyStuckNotes(const juce::File& rom) {
+    OpenAN1xProcessor proc;
+    proc.setPlayConfigDetails(0, 2, 48000.0, kHostBlock);
+    proc.prepareToPlay(48000.0, kHostBlock);
+    check(proc.loadRomFromFile(rom, false), "Loaded AN1x ROM for stuck-note checks");
+    if (auto* fx = proc.apvts.getParameter("fx_enabled")) fx->setValueNotifyingHost(0.0f);
+
+    {
+        juce::MidiBuffer on;
+        for (int n : kChord10) on.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), 0);
+        processWithMidi(proc, on, kHostBlock);
+        const float held = renderReleaseTail(proc, 0.5);
+        std::printf("  chord held peak %.4f\n", held);
+        check(held > 0.01f, "10-note chord sounds while held");
+        juce::MidiBuffer off;
+        for (int n : kChord10) off.addEvent(juce::MidiMessage::noteOff(1, n), kHostBlock - 1);
+        processWithMidi(proc, off, kHostBlock);
+        checkReleased(proc, "10-note chord on at sample 0 and off at the last sample releases");
+    }
+    for (int bs : { 1, 7, 4096 }) {
+        juce::MidiBuffer on;
+        for (int n : kChord10) on.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), bs - 1);
+        processWithMidi(proc, on, bs);
+        renderReleaseTail(proc, 0.2);
+        juce::MidiBuffer off;
+        for (int n : kChord10) off.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+        processWithMidi(proc, off, bs);
+        checkReleased(proc, bs == 1 ? "chord at block size 1 releases" : (bs == 7 ? "chord at block size 7 releases" : "chord at block size 4096 releases"));
+    }
+    {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 10);
+        processWithMidi(proc, midi, kHostBlock);
+        renderReleaseTail(proc, 0.2);
+        playNotes(proc, { 60 }, false);
+        playNotes(proc, { 60 }, false);
+        checkReleased(proc, "same key twice on, twice off releases");
+    }
+    {
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::noteOn(1, 62, juce::uint8(100)), 0);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 62, juce::uint8(0)), 100);
+        midi.addEvent(juce::MidiMessage::noteOff(1, 64), 120);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 64, juce::uint8(100)), 120);
+        midi.addEvent(juce::MidiMessage::noteOn(1, 65, juce::uint8(100)), 130);
+        midi.addEvent(juce::MidiMessage::noteOff(1, 65), 130);
+        processWithMidi(proc, midi, kHostBlock);
+        renderReleaseTail(proc, 0.2);
+        playNotes(proc, { 64 }, false);
+        checkReleased(proc, "velocity-0 note-on and same-sample on/off pairs release");
+    }
+    {
+        juce::MidiBuffer on;
+        for (int n = 40; n < 56; ++n) on.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), (n - 40) * 8);
+        processWithMidi(proc, on, kHostBlock);
+        renderReleaseTail(proc, 0.3);
+        juce::MidiBuffer off;
+        for (int n = 40; n < 56; ++n) off.addEvent(juce::MidiMessage::noteOff(1, n), (n - 40) * 8);
+        processWithMidi(proc, off, kHostBlock);
+        checkReleased(proc, "16 notes over 10-voice polyphony release");
+    }
+    {
+        juce::MidiBuffer down;
+        down.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+        processWithMidi(proc, down, kHostBlock);
+        playNotes(proc, { 60, 64, 67 }, true);
+        playNotes(proc, { 60, 64, 67 }, false);
+        playNotes(proc, { 60 }, true);
+        juce::MidiBuffer toggles;
+        toggles.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+        toggles.addEvent(juce::MidiMessage::controllerEvent(1, 64, 100), 50);
+        toggles.addEvent(juce::MidiMessage::noteOff(1, 60), 60);
+        toggles.addEvent(juce::MidiMessage::controllerEvent(1, 64, 63), 200);
+        processWithMidi(proc, toggles, kHostBlock);
+        checkReleased(proc, "sustain pedal toggles and re-strikes release");
+    }
+    {
+        playNotes(proc, { 60, 64, 67 }, true);
+        juce::MidiBuffer pc;
+        pc.addEvent(juce::MidiMessage::programChange(1, 3), 0);
+        processWithMidi(proc, pc, kHostBlock);
+        renderReleaseTail(proc, 0.5);
+        playNotes(proc, { 60, 64, 67 }, false);
+        checkReleased(proc, "MIDI program change with keys held, then note-offs, releases");
+    }
+    {
+        playNotes(proc, { 60, 64, 67 }, true);
+        proc.setCurrentProgram(5);
+        playNotes(proc, { 60, 64, 67 }, false);
+        checkReleased(proc, "setCurrentProgram with keys held, then note-offs, releases");
+    }
+    {
+        playNotes(proc, { 60, 64, 67 }, true);
+        proc.prepareToPlay(48000.0, 512);
+        playNotes(proc, { 60, 64, 67 }, false);
+        checkReleased(proc, "prepareToPlay with keys held, then note-offs, releases");
+    }
+    {
+        playNotes(proc, { 60, 64, 67 }, true);
+        juce::MidiBuffer cc;
+        cc.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 0);
+        processWithMidi(proc, cc, kHostBlock);
+        checkReleased(proc, "CC 123 releases held notes");
+        playNotes(proc, { 60, 64, 67 }, true);
+        juce::MidiBuffer cc2;
+        cc2.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+        processWithMidi(proc, cc2, kHostBlock);
+        checkReleased(proc, "CC 120 silences held notes");
+    }
+    {
+        playNotes(proc, { 60, 64 }, true, 2);
+        playNotes(proc, { 60, 64 }, false, 2);
+        checkReleased(proc, "notes on channel 2 release");
+    }
+    // The host audio thread sleeps between blocks, so a state save on another thread can hold the board lock.
+    {
+        std::atomic<bool> stopSaving{ false };
+        std::thread saver([&] {
+            while (!stopSaving.load()) {
+                juce::MemoryBlock state;
+                proc.getStateInformation(state);
+            }
+        });
+        for (int i = 0; i < 40; ++i) {
+            playNotes(proc, { 48 + i % 24 }, true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            playNotes(proc, { 48 + i % 24 }, false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        stopSaving.store(true);
+        saver.join();
+        checkReleased(proc, "notes played while another thread saves state release");
+    }
+}
+
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
 
@@ -593,6 +768,17 @@ int main(int argc, char** argv) {
             scale = float(std::atof(argv[i]));
             ++positional;
         }
+    }
+
+    if (argc > 1 && std::strcmp(argv[1], "--stuck-notes") == 0) {
+        const char* romPath = std::getenv("OPENAN1X_TEST_ROM");
+        if (romPath == nullptr || !juce::File(romPath).existsAsFile()) {
+            std::printf("SKIP: set OPENAN1X_TEST_ROM to an AN1x v1.04 ROM to run --stuck-notes\n");
+            return 77;
+        }
+        verifyStuckNotes(juce::File(romPath));
+        std::printf("OpenAN1xShot --stuck-notes: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
+        return gFails == 0 ? 0 : 1;
     }
 
     std::printf("=== OpenAM-AN1x Host Verification & HiDPI Snapshot Tool ===\n");
