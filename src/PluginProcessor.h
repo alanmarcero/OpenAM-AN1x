@@ -240,6 +240,7 @@ private:
     suite::MtsEspClient mtsEsp_;
     suite::SafetyLimiter safetyLimiter_;
     suite::MidiOutFramer<> midiOutFramer_;
+    juce::MidiBuffer deferredMidi_;
     suite::PatchBankManager patchManager_{ "OpenAM-AN1x" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;

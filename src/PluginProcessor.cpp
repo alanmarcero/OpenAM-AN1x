@@ -269,6 +269,7 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         midiOutFramer_.reset();
         midiClockPhase_ = 0.0;
         hostWasPlaying_ = false;
+        deferredMidi_.ensureSize(4096);
     }
     setLatencySamples(latency);
 }
@@ -445,7 +446,18 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     float* outR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : outL;
 
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
-    if (!lock.owns_lock()) return;
+    if (!lock.owns_lock()) {
+        // Another thread holds the board lock. Keep this MIDI for the next block so no note-off is lost.
+        for (const auto metadata : midiMessages)
+            deferredMidi_.addEvent(metadata.data, metadata.numBytes, 0);
+        midiMessages.clear();
+        return;
+    }
+    if (!deferredMidi_.isEmpty()) {
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.swapWith(deferredMidi_);
+        deferredMidi_.clear();
+    }
 
     const auto rt = rtSettings_.read();
     drainUiCommandsLocked();
