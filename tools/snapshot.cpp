@@ -156,8 +156,10 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
     {
         auto renderCenterPixel = [&]() -> juce::Colour {
             juce::Image im(juce::Image::ARGB, OpenAN1xEditor::kWidth, OpenAN1xEditor::kHeight, true);
-            juce::Graphics g(im);
-            ed.paintEntireComponent(g, false);
+            {
+                juce::Graphics g(im);
+                ed.paintEntireComponent(g, false);
+            }
             return im.getPixelAt(OpenAN1xEditor::kWidth / 2, OpenAN1xEditor::kHeight / 2);
         };
         const auto normalPx = renderCenterPixel();
