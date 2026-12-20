@@ -212,6 +212,8 @@ private:
     bool qwertyEnabled_ = false;
     bool showHoverBar_ = true;
     bool dragOver_ = false;
+    bool auditionActive_ = false;
+    uint64_t auditionGen_ = 0;
 
     void timerCallback() override;
     void applyUiPreferences(const suite::ExtendedSettings& s);

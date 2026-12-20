@@ -120,6 +120,8 @@ void AN1xBoard::reset(bool preserveNvram) {
     if (romLoaded_) {
         cpu_.reset();
     }
+    masterGainCur_ = -1.0f;
+    masterGainLeft_ = 0;
 }
 
 void AN1xBoard::factoryReset() {
@@ -573,8 +575,23 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
     dcX1L_ = fxL; dcY1L_ = dcL;
     dcX1R_ = fxR; dcY1R_ = dcR;
 
-    outL = std::clamp(dcL * masterGain_, -1.0f, 1.0f);
-    outR = std::clamp(dcR * masterGain_, -1.0f, 1.0f);
+    // Smooth masterGain over 5 ms (221 samples at 44.1 kHz); leave limiting to SafetyLimiter after resampling.
+    constexpr int kMasterRampLen = 221;
+    if (masterGainCur_ < 0.0f) {
+        masterGainCur_ = masterGainTarget_ = masterGain_;
+        masterGainLeft_ = 0;
+    } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
+        masterGainTarget_ = masterGain_;
+        masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(kMasterRampLen);
+        masterGainLeft_ = kMasterRampLen;
+    }
+    if (masterGainLeft_ > 0)
+        masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
+
+    const float rawL = dcL * masterGainCur_;
+    const float rawR = dcR * masterGainCur_;
+    outL = std::isfinite(rawL) ? rawL : 0.0f;
+    outR = std::isfinite(rawR) ? rawR : 0.0f;
 
     scopeRing_[size_t(scopeWriteIdx_)] = 0.5f * (outL + outR);
     scopeWriteIdx_ = (scopeWriteIdx_ + 1) & (kScopeSize - 1);

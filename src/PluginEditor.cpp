@@ -1836,6 +1836,10 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
 }
 
 OpenAN1xEditor::~OpenAN1xEditor() {
+    if (auditionActive_) {
+        auditionActive_ = false;
+        processor_.triggerAuditionChord(false);
+    }
     stopTimer();
 }
 
@@ -1971,9 +1975,16 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
         suite::PatchBrowserComponent::Callbacks cb;
         cb.onLoadPatch = [this](const suite::PatchRecord& r) { processor_.loadPatchRecord(r); syncFromProcessor(); };
         cb.onAutoAudition = [this]() {
+            const uint64_t gen = ++auditionGen_;
+            if (auditionActive_)
+                processor_.triggerAuditionChord(false);
             processor_.triggerAuditionChord(true);
-            juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAN1xEditor>(this)]() {
-                if (safe != nullptr) safe->processor_.triggerAuditionChord(false);
+            auditionActive_ = true;
+            juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAN1xEditor>(this), gen]() {
+                if (safe == nullptr || safe->auditionGen_ != gen)
+                    return;
+                safe->auditionActive_ = false;
+                safe->processor_.triggerAuditionChord(false);
             });
         };
         cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {

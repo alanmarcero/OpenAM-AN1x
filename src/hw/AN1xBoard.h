@@ -227,6 +227,10 @@ private:
     Bq2    reconR_[2]{};
     bool   reconActive_ = false;
     float  masterGain_ = 1.0f;
+    float  masterGainCur_ = -1.0f;
+    float  masterGainTarget_ = 1.0f;
+    float  masterGainStep_ = 0.0f;
+    int    masterGainLeft_ = 0;
     bool   fxEnabled_  = true;
     float  peakL_ = 0.0f, peakR_ = 0.0f;
     float  dcX1L_ = 0.0f, dcY1L_ = 0.0f, dcX1R_ = 0.0f, dcY1R_ = 0.0f;

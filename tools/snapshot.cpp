@@ -733,6 +733,15 @@ static void verifyStuckNotes(const juce::File& rom) {
         saver.join();
         checkReleased(proc, "notes played while another thread saves state release");
     }
+    {
+        playNotes(proc, { 60 }, true);
+        renderReleaseTail(proc, 0.2);
+        juce::AudioBuffer<float> buf(2, kHostBlock);
+        juce::MidiBuffer off;
+        off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        proc.processBlockBypassed(buf, off);
+        checkReleased(proc, "note-off sent while the host bypasses the plugin releases the note");
+    }
 }
 
 int main(int argc, char** argv) {

@@ -93,6 +93,7 @@ public:
     void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -241,6 +242,7 @@ private:
     suite::SafetyLimiter safetyLimiter_;
     suite::MidiOutFramer<> midiOutFramer_;
     juce::MidiBuffer deferredMidi_;
+    bool bypassReleaseQueued_ = false;
     suite::PatchBankManager patchManager_{ "OpenAM-AN1x" };
     juce::File userBanksRoot_;
     juce::MemoryBlock lastSavedBlock_;
