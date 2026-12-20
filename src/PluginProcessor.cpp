@@ -432,10 +432,24 @@ void OpenAN1xProcessor::emitMidiClockIfNeededLocked(int numSamples, double bpm, 
     }
 }
 
+void OpenAN1xProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (bypassReleaseQueued_) return;
+
+    // The board does not get the note-offs or pedal-ups of a bypassed block. Release on resume.
+    deferredMidi_.clear();
+    for (int ch = 1; ch <= 16; ++ch) {
+        deferredMidi_.addEvent(juce::MidiMessage::controllerEvent(ch, 64, 0), 0);
+        deferredMidi_.addEvent(juce::MidiMessage::allNotesOff(ch), 0);
+    }
+    bypassReleaseQueued_ = true;
+}
+
 void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
     const auto t0 = std::chrono::steady_clock::now();
     buffer.clear();
+    bypassReleaseQueued_ = false;
 
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0 || buffer.getNumChannels() <= 0) return;
