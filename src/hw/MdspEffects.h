@@ -90,6 +90,15 @@ private:
     float wahLp_[2] = {}, wahBp_[2] = {};
     float drvLp_[2][2] = {};
 
+    // Cached variation effect coefficients (recomputed only when params change)
+    uint16_t cachedPitchP1_ = 0xFFFFu;
+    uint16_t cachedPitchP2_ = 0xFFFFu;
+    float    cachedPitchRatio_ = 1.0f;
+    uint16_t cachedCompP1_ = 0xFFFFu;
+    uint16_t cachedCompP2_ = 0xFFFFu;
+    float    cachedCompAttC_ = 0.99f;
+    float    cachedCompRelC_ = 0.999f;
+
     // Stereo Delay state (up to ~1.48s @ 44.1 kHz)
     std::vector<float> dlyBufL_, dlyBufR_;
     int   dlyWriteIdx_ = 0;

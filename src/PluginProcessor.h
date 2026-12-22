@@ -49,6 +49,11 @@ public:
         float limiterGrDb = 0.0f;
         bool clipped = false;
         float cpuLoadPct = 0.0f;
+        float pitchBend = 0.0f;
+        float modWheel = 0.0f;
+        float ribbonX = 0.5f;
+        float ribbonZ = 0.0f;
+        bool ribbonTouched = false;
         std::array<float, 10> voiceLevels{};
         std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
 
@@ -77,6 +82,11 @@ public:
         float limiterGrDb = 0.0f;
         bool clipped = false;
         float cpuLoadPct = 0.0f;
+        float pitchBend = 0.0f;
+        float modWheel = 0.0f;
+        float ribbonX = 0.5f;
+        float ribbonZ = 0.0f;
+        bool ribbonTouched = false;
         std::array<float, 10> voiceLevels{};
         std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
         uint8_t variType = 0;
@@ -216,7 +226,7 @@ private:
     void sendMidiChunkedLocked(const uint8_t* data, size_t len);
     bool loadVoiceIntoEditBuffer(const std::array<uint8_t, openan1x::AN1xBoard::kVoiceSramSize>& voice,
                                  int slot, const juce::String& name);
-    juce::MemoryBlock capturePatchStateBlock();
+    juce::MemoryBlock capturePatchStateBlock(bool tryLock = false);
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
     mutable std::mutex boardMutex_;
@@ -234,6 +244,13 @@ private:
     juce::String hwMidiLinkName_;
 
     MidiCcMapping midiCc_{ apvts };
+    const MidiCcMapping::Entry* ccMasterGain_ = nullptr;
+    const MidiCcMapping::Entry* ccFxEnabled_ = nullptr;
+    const MidiCcMapping::Entry* ccModWheel_ = nullptr;
+    const MidiCcMapping::Entry* ccRibbonX_ = nullptr;
+    const MidiCcMapping::Entry* ccRibbonZ_ = nullptr;
+    std::array<const MidiCcMapping::Entry*, 8> ccKnobs_{};
+    uint64_t lastUndoHash_ = 0;
     suite::StateUndoManager undo_;
     suite::AbCompareSlots abSlots_;
     suite::ExtendedSettings extSettings_;
@@ -252,6 +269,15 @@ private:
     std::atomic<float>* masterRawPtr_ = nullptr;
     std::atomic<float>* fxRawPtr_ = nullptr;
     std::array<float, 8> lastKnobSent_{ 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    float lastModWheelSent_ = 0.0f;
+    float lastRibbonXSent_ = 0.5f;
+    float lastRibbonZSent_ = 0.0f;
+    float pitchBendUi_ = 0.0f;
+    float modWheelUi_ = 0.0f;
+    float ribbonXUi_ = 0.5f;
+    float ribbonZUi_ = 0.0f;
+    bool ribbonTouchedUi_ = false;
+    bool ribbonGestureOpen_ = false;
     int  editRotaryPos_ = 0;
     bool bundledVoiceActive_ = false;
     bool auditionDown_ = false;

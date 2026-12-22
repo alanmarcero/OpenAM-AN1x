@@ -118,6 +118,8 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser_;
     juce::TooltipWindow tooltipWindow_{ this, 550 };
     juce::Image matteGrain_;
+    juce::Image staticBackdrop_;
+    float staticBackdropScale_ = 0.0f;
 
     juce::Rectangle<float> presetBarRect_;
     juce::Rectangle<float> scopeRect_;
@@ -127,7 +129,7 @@ private:
     std::array<juce::Rectangle<float>, 8> knobCardRects_;
     juce::Rectangle<float> schematicRect_;
 
-    int lastMovedKnob_ = 5; // Default to VCF Cutoff for knob data graph
+    int lastMovedKnob_ = 4; // Default to VCF Cutoff (index 4 in kKnobLegends) for knob data graph
     int hoverSchematicStage_ = -1;
     bool hoverPresetBar_ = false;
     bool hoverMdspStrip_ = false;
@@ -137,6 +139,7 @@ private:
     bool shuttingDown_ = false;
 
     void buildMatteGrainTexture();
+    void rebuildStaticBackdropIfNeeded(float scale);
     void openRomChooser();
     void toggleMdspEffects();
     void applySnapshotToControls(float activeKnobNorm);
