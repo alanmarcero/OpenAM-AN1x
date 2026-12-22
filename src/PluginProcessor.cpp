@@ -212,8 +212,15 @@ OpenAN1xProcessor::OpenAN1xProcessor()
     (void)suite::StandaloneAudioBridge::instance();
     masterRawPtr_ = apvts.getRawParameterValue("master_volume");
     fxRawPtr_ = apvts.getRawParameterValue("fx_enabled");
-    for (int i = 0; i < 8; ++i)
+    ccMasterGain_ = midiCc_.findEntry("master_volume");
+    ccFxEnabled_ = midiCc_.findEntry("fx_enabled");
+    ccModWheel_ = midiCc_.findEntry("mod_wheel");
+    ccRibbonX_ = midiCc_.findEntry("ribbon_x");
+    ccRibbonZ_ = midiCc_.findEntry("ribbon_z");
+    for (int i = 0; i < 8; ++i) {
         knobRawPtrs_[static_cast<size_t>(i)] = apvts.getRawParameterValue(kKnobIds[i]);
+        ccKnobs_[static_cast<size_t>(i)] = midiCc_.findEntry(kKnobIds[i]);
+    }
 
     userBanksRoot_ = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                          .getChildFile("Alan Marcero")
@@ -246,7 +253,37 @@ OpenAN1xProcessor::~OpenAN1xProcessor() {
 }
 
 void OpenAN1xProcessor::timerCallback() {
-    undo_.pushSnapshot(capturePatchStateBlock(), "panel");
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint32_t v) {
+        h ^= static_cast<uint64_t>(v);
+        h *= 1099511628211ULL;
+    };
+    auto mixF = [&](float f) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        mix(bits);
+    };
+    mixF(MidiCcMapping::valueForEntry(ccMasterGain_));
+    mixF(MidiCcMapping::valueForEntry(ccFxEnabled_));
+    for (int i = 0; i < 8; ++i)
+        mixF(MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]));
+    const auto snap = getUiSnapshot();
+    mix(static_cast<uint32_t>(snap.currentVoice));
+    mix(static_cast<uint32_t>(snap.editRotaryPos));
+    mix(snap.ledScene1 ? 1u : 0u);
+    mix(snap.ledScene2 ? 1u : 0u);
+    mix(static_cast<uint32_t>(snap.variType));
+    mix(static_cast<uint32_t>(snap.variWet));
+    mix(static_cast<uint32_t>(snap.delayLvl));
+    mix(static_cast<uint32_t>(snap.revLvl));
+    for (char c : snap.lcdText) mix(static_cast<uint8_t>(c));
+    if (h == lastUndoHash_)
+        return;
+    const auto blk = capturePatchStateBlock(true);
+    if (blk.getSize() > 0) {
+        lastUndoHash_ = h;
+        undo_.pushSnapshot(blk, "panel");
+    }
 }
 
 bool OpenAN1xProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -344,6 +381,7 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 break;
             }
             case UiCmd::Type::PitchBend: {
+                pitchBendUi_ = cmd.f1;
                 board_.setPitchBend(cmd.f1);
                 const int val14 = std::clamp(int(std::lround((cmd.f1 * 0.5f + 0.5f) * 16383.0f)), 0, 16383);
                 const uint8_t pb[3] = { 0xE0, uint8_t(val14 & 0x7F), uint8_t((val14 >> 7) & 0x7F) };
@@ -355,6 +393,8 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 break;
             }
             case UiCmd::Type::ModWheel: {
+                modWheelUi_ = cmd.f1;
+                lastModWheelSent_ = cmd.f1;
                 board_.setModWheel(cmd.f1);
                 const uint8_t ccVal = uint8_t(std::clamp(int(std::lround(cmd.f1 * 127.0f)), 0, 127));
                 const uint8_t mw[3] = { 0xB0, 1, ccVal };
@@ -366,6 +406,11 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 break;
             }
             case UiCmd::Type::Ribbon:
+                ribbonXUi_ = cmd.f1;
+                ribbonZUi_ = cmd.f2;
+                ribbonTouchedUi_ = (cmd.i1 != 0);
+                lastRibbonXSent_ = cmd.f1;
+                lastRibbonZSent_ = cmd.f2;
                 board_.setRibbon(cmd.f1, cmd.f2, cmd.i1 != 0);
                 if (boardExp_) boardExp_->setRibbon(cmd.f1, cmd.f2, cmd.i1 != 0);
                 break;
@@ -476,8 +521,8 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const auto rt = rtSettings_.read();
     drainUiCommandsLocked();
 
-    const float masterGain = midiCc_.valueFor("master_volume");
-    const bool  fxEnabled  = midiCc_.valueFor("fx_enabled") > 0.5f;
+    const float masterGain = MidiCcMapping::valueForEntry(ccMasterGain_);
+    const bool  fxEnabled  = MidiCcMapping::valueForEntry(ccFxEnabled_) > 0.5f;
     board_.setMasterGain(masterGain);
     board_.setEffectsEnabled(fxEnabled);
     if (boardExp_) {
@@ -485,14 +530,37 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         boardExp_->setEffectsEnabled(fxEnabled);
     }
 
-    // Zero-allocation APVTS knob sync (no per-block juce::String construction!)
+    // Zero-allocation APVTS knob + performance sync (O(1) MidiCc entry reads)
     for (int i = 0; i < 8; ++i) {
-        const float v = midiCc_.valueFor(kKnobIds[i]);
+        const float v = MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]);
         if (std::fabs(v - lastKnobSent_[static_cast<size_t>(i)]) > 0.002f) {
             lastKnobSent_[static_cast<size_t>(i)] = v;
             board_.setKnob(i, v);
             if (boardExp_) boardExp_->setKnob(i, v);
         }
+    }
+    const float modV = MidiCcMapping::valueForEntry(ccModWheel_);
+    if (std::fabs(modV - lastModWheelSent_) > 0.002f) {
+        lastModWheelSent_ = modV;
+        modWheelUi_ = modV;
+        board_.setModWheel(modV);
+        const uint8_t mw[3] = { 0xB0u, 1u, static_cast<uint8_t>(std::clamp(int(std::lround(modV * 127.0f)), 0, 127)) };
+        board_.sendMidiMessage(mw, 3);
+        if (boardExp_) {
+            boardExp_->setModWheel(modV);
+            boardExp_->sendMidiMessage(mw, 3);
+        }
+    }
+    const float ribX = MidiCcMapping::valueForEntry(ccRibbonX_);
+    const float ribZ = MidiCcMapping::valueForEntry(ccRibbonZ_);
+    if (std::fabs(ribX - lastRibbonXSent_) > 0.002f || std::fabs(ribZ - lastRibbonZSent_) > 0.002f) {
+        lastRibbonXSent_ = ribX;
+        lastRibbonZSent_ = ribZ;
+        ribbonXUi_ = ribX;
+        ribbonZUi_ = ribZ;
+        ribbonTouchedUi_ = (ribZ > 0.01f);
+        board_.setRibbon(ribX, ribZ, ribbonTouchedUi_);
+        if (boardExp_) boardExp_->setRibbon(ribX, ribZ, ribbonTouchedUi_);
     }
 
     double hostBpm = 120.0;
@@ -544,6 +612,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 return;
             }
             if (cc == 121) {
+                pitchBendUi_ = 0.0f;
+                modWheelUi_ = 0.0f;
+                ribbonZUi_ = 0.0f;
+                ribbonTouchedUi_ = false;
                 board_.setPitchBend(0.0f);
                 board_.setModWheel(0.0f);
                 midiCc_.clearPerformance();
@@ -558,6 +630,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
+            if (cc == 1) modWheelUi_ = static_cast<float>(val) / 127.0f;
             board_.sendMidiMessage(raw, static_cast<size_t>(sz));
             if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
             return;
@@ -611,6 +684,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             board_.sendMidiMessage(atMsg, 2);
             if (useExp) boardExp_->sendMidiMessage(atMsg, 2);
             return;
+        }
+
+        if (msg.isPitchWheel()) {
+            pitchBendUi_ = (static_cast<float>(msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
         }
 
         board_.sendMidiMessage(raw, static_cast<size_t>(sz));
@@ -1242,7 +1319,7 @@ void OpenAN1xProcessor::setHardwareKnob(int knob0to7, float norm0to1) {
     c.f1 = std::clamp(norm0to1, 0.0f, 1.0f);
     enqueueCmd(c);
     if (hwMidiLinkOut_) {
-        static constexpr int kAn1xKnobCcs[8] = { 73, 75, 72, 71, 74, 71, 76, 77 };
+        static constexpr int kAn1xKnobCcs[8] = { 73, 75, 79, 72, 74, 71, 76, 77 };
         hwMidiLinkOut_->sendMessageNow(juce::MidiMessage::controllerEvent(
             1, kAn1xKnobCcs[c.i1], std::clamp(juce::roundToInt(c.f1 * 127.0f), 0, 127)));
     }
@@ -1273,6 +1350,20 @@ void OpenAN1xProcessor::setRibbonController(float x0to1, float z0to1, bool touch
     c.f1 = std::clamp(x0to1, 0.0f, 1.0f);
     c.f2 = std::clamp(z0to1, 0.0f, 1.0f);
     enqueueCmd(c);
+    auto* px = apvts.getParameter("ribbon_x");
+    auto* pz = apvts.getParameter("ribbon_z");
+    if (touched && !ribbonGestureOpen_) {
+        if (px) px->beginChangeGesture();
+        if (pz) pz->beginChangeGesture();
+        ribbonGestureOpen_ = true;
+    }
+    if (px) px->setValueNotifyingHost(c.f1);
+    if (pz) pz->setValueNotifyingHost(c.f2);
+    if (!touched && ribbonGestureOpen_) {
+        if (px) px->endChangeGesture();
+        if (pz) pz->endChangeGesture();
+        ribbonGestureOpen_ = false;
+    }
 }
 
 uint8_t OpenAN1xProcessor::readEditBufferByte(size_t relOffset) const {
@@ -1429,6 +1520,11 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     s.limiterGrDb = safetyLimiter_.gainReductionDb();
     s.clipped = safetyLimiter_.clipped();
     s.cpuLoadPct = lastCpuPct_;
+    s.pitchBend = pitchBendUi_;
+    s.modWheel = modWheelUi_;
+    s.ribbonX = ribbonXUi_;
+    s.ribbonZ = ribbonZUi_;
+    s.ribbonTouched = ribbonTouchedUi_;
     for (int v = 0; v < 10; ++v)
         s.voiceLevels[static_cast<size_t>(v)] = board_.getVoiceLevel(v);
     board_.copyScopeSamples(s.scope.data(), openan1x::AN1xBoard::kScopeSize);
@@ -1463,6 +1559,11 @@ OpenAN1xProcessor::UiSnapshot OpenAN1xProcessor::getUiSnapshot() const {
     out.limiterGrDb = pod.limiterGrDb;
     out.clipped = pod.clipped;
     out.cpuLoadPct = pod.cpuLoadPct;
+    out.pitchBend = pod.pitchBend;
+    out.modWheel = pod.modWheel;
+    out.ribbonX = pod.ribbonX;
+    out.ribbonZ = pod.ribbonZ;
+    out.ribbonTouched = pod.ribbonTouched;
     out.voiceLevels = pod.voiceLevels;
     out.scope = pod.scope;
     out.variType = pod.variType;
@@ -1843,14 +1944,19 @@ bool OpenAN1xProcessor::deleteUserPatchBank(const juce::String& bankId) {
     return false;
 }
 
-juce::MemoryBlock OpenAN1xProcessor::capturePatchStateBlock() {
+juce::MemoryBlock OpenAN1xProcessor::capturePatchStateBlock(bool tryLock) {
+    std::array<uint8_t, openan1x::AN1xBoard::kEditBufSize> eb{};
+    {
+        std::unique_lock<std::mutex> lock(boardMutex_, std::defer_lock);
+        if (tryLock && !lock.try_lock())
+            return {};
+        if (!tryLock)
+            lock.lock();
+        eb = board_.captureEditBuffer();
+    }
     juce::ValueTree t("AN1xPatch");
     t.addChild(apvts.copyState(), -1, nullptr);
-    {
-        std::lock_guard<std::mutex> lock(boardMutex_);
-        const auto eb = board_.captureEditBuffer();
-        t.setProperty("editBuf", juce::MemoryBlock(eb.data(), eb.size()), nullptr);
-    }
+    t.setProperty("editBuf", juce::MemoryBlock(eb.data(), eb.size()), nullptr);
     juce::MemoryBlock mb;
     juce::MemoryOutputStream mos(mb, false);
     t.writeToStream(mos);

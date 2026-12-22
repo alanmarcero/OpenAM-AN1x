@@ -8,19 +8,28 @@ namespace an1xui {
 
 namespace {
 
-juce::Typeface::Ptr getCondensedTypeface() {
-    static const juce::Typeface::Ptr tf = juce::Typeface::createSystemTypefaceFor(
+struct An1xTypefaceCache final : private juce::DeletedAtShutdown {
+    juce::Typeface::Ptr condensed = juce::Typeface::createSystemTypefaceFor(
         an1xfonts::ArchivoCondensedBold_ttf,
         an1xfonts::ArchivoCondensedBold_ttfSize);
-    return tf;
-}
-
-juce::Typeface::Ptr getSemiCondensedTypeface() {
-    static const juce::Typeface::Ptr tf = juce::Typeface::createSystemTypefaceFor(
+    juce::Typeface::Ptr semiCondensed = juce::Typeface::createSystemTypefaceFor(
         an1xfonts::ArchivoSemiCondensedBold_ttf,
         an1xfonts::ArchivoSemiCondensedBold_ttfSize);
-    return tf;
-}
+
+    ~An1xTypefaceCache() override { instance_ = nullptr; }
+
+    static const An1xTypefaceCache& get() {
+        if (instance_ == nullptr)
+            instance_ = new An1xTypefaceCache();
+        return *instance_;
+    }
+
+private:
+    static inline An1xTypefaceCache* instance_ = nullptr;
+};
+
+juce::Typeface::Ptr getCondensedTypeface() { return An1xTypefaceCache::get().condensed; }
+juce::Typeface::Ptr getSemiCondensedTypeface() { return An1xTypefaceCache::get().semiCondensed; }
 
 struct EditMenuRowSpec {
     const char* category;
@@ -596,7 +605,7 @@ void EditRotaryControl::mouseMove(const juce::MouseEvent& e) {
 }
 
 void EditRotaryControl::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) {
-    if (std::fabs(wheel.deltaY) < 0.01f) return;
+    if (!scrollWheelEnabled_ || std::fabs(wheel.deltaY) < 0.01f) return;
     const int dir = (wheel.deltaY > 0.0f) ? -1 : 1;
     setSelectedIndex(std::clamp(selectedIndex_ + dir, 0, 5), true);
 }
@@ -726,6 +735,7 @@ void WheelControl::paint(juce::Graphics& g) {
 }
 
 void WheelControl::mouseDown(const juce::MouseEvent& e) {
+    dragging_ = true;
     dragStartVal_ = value_;
     dragStartY_   = float(e.y);
 }
@@ -738,6 +748,7 @@ void WheelControl::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void WheelControl::mouseUp(const juce::MouseEvent&) {
+    dragging_ = false;
     if (springReturn_) setValue(0.0f, true);
 }
 
@@ -746,7 +757,7 @@ void WheelControl::mouseDoubleClick(const juce::MouseEvent&) {
 }
 
 void WheelControl::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) {
-    if (springReturn_ || std::fabs(wheel.deltaY) < 0.005f) return;
+    if (!scrollWheelEnabled_ || springReturn_ || std::fabs(wheel.deltaY) < 0.005f) return;
     setValue(value_ + wheel.deltaY * 0.25f, true);
 }
 
@@ -764,6 +775,17 @@ RibbonControl::~RibbonControl() {
         touched_ = false;
         onTouch(xPos_, 0.0f, false);
     }
+}
+
+void RibbonControl::setState(float x0to1, float z0to1, bool touched) {
+    const float nx = std::clamp(x0to1, 0.0f, 1.0f);
+    const float nz = std::clamp(z0to1, 0.0f, 1.0f);
+    if (touched_ == touched && std::fabs(xPos_ - nx) < 0.002f && std::fabs(zPos_ - nz) < 0.002f)
+        return;
+    xPos_ = nx;
+    zPos_ = nz;
+    touched_ = touched;
+    repaint();
 }
 
 juce::Rectangle<float> RibbonControl::getStripRect() const {

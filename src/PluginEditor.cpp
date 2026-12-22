@@ -476,8 +476,32 @@ void An1xPanel::applySnapshotToControls(float activeKnobNorm) {
 void An1xPanel::syncFromProcessor() {
     if (previewOverride_) return;
     const auto nextSnap = processor_.getUiSnapshot();
-    const bool nextFx = processor_.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f;
-    const bool panelChanged = !hasSyncedOnce_ || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
+    const bool nextFx = processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("fx_enabled")) > 0.5f;
+    bool controlsMoved = false;
+    if (!masterSlider_.isMouseButtonDown()) {
+        const float effMaster = processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("master_volume"));
+        if (std::fabs(static_cast<float>(masterSlider_.getValue()) - effMaster) > 0.002f) {
+            masterSlider_.setValue(effMaster, juce::dontSendNotification);
+            controlsMoved = true;
+        }
+    }
+    for (int i = 0; i < 8; ++i) {
+        auto& k = knobs_[static_cast<size_t>(i)];
+        if (k.isMouseButtonDown()) continue;
+        const float eff = processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("knob_" + juce::String(i + 1)));
+        if (std::fabs(static_cast<float>(k.getValue()) - eff) > 0.002f) {
+            k.setValue(eff, juce::dontSendNotification);
+            controlsMoved = true;
+        }
+    }
+    if (!pitchWheel_.isDragging() && std::fabs(pitchWheel_.getValue() - nextSnap.pitchBend) > 0.002f)
+        pitchWheel_.setValue(nextSnap.pitchBend, false);
+    if (!modWheel_.isDragging() && std::fabs(modWheel_.getValue() - nextSnap.modWheel) > 0.002f)
+        modWheel_.setValue(nextSnap.modWheel, false);
+    if (!ribbon_.isTouched())
+        ribbon_.setState(nextSnap.ribbonX, nextSnap.ribbonZ, nextSnap.ribbonTouched);
+
+    const bool panelChanged = !hasSyncedOnce_ || controlsMoved || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
     snap_ = nextSnap;
     fxActive_ = nextFx;
     hasSyncedOnce_ = true;
@@ -1011,25 +1035,7 @@ void An1xPanel::drawKnobCard(juce::Graphics& g, int idx, juce::Rectangle<float> 
 }
 
 void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const {
-    // Authentic lighter slate-blue L-inlay graphic panel extending behind left side of black display bezel
-    const auto inlay = juce::Rectangle<float>(28.0f, 62.0f, 588.0f, 282.0f);
-    g.setColour(juce::Colour(Palette::kInlayBg));
-    g.fillRoundedRectangle(inlay, 3.0f);
-    g.setColour(juce::Colour(Palette::kInlayBorder));
-    g.drawRoundedRectangle(inlay, 3.0f, 1.0f);
-
-    // VOLUME recessed black square pocket (x = 38..112, y = 72..200, flush with Row 1 knob cards)
     const auto volBox = juce::Rectangle<float>(38.0f, 72.0f, 74.0f, 128.0f);
-    g.setColour(juce::Colour(Palette::kBezelBlack));
-    g.fillRoundedRectangle(volBox, 3.0f);
-    g.setColour(juce::Colour(Palette::kBezelRim));
-    g.drawRoundedRectangle(volBox, 3.0f, 0.9f);
-
-    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
-    g.setFont(fontCondensed(10.5f));
-    g.drawText("VOLUME", int(volBox.getX()), int(volBox.getBottom() - 24.0f), int(volBox.getWidth()), 14,
-               juce::Justification::centred);
-
     if (masterSlider_.isMouseOverOrDragging()) {
         const int pct = int(std::lround(masterSlider_.getValue() * 100.0));
         g.setColour(juce::Colour(Palette::kLogoGoldHi));
@@ -1038,29 +1044,9 @@ void An1xPanel::drawLeftInlayAndKnobs(juce::Graphics& g, int activeGroup) const 
                    int(volBox.getWidth()), 12, juce::Justification::centred);
     }
 
-    // SCENE deep navy-slate block below VOLUME (x = 38..112, y = 206..334)
-    const auto sceneBox = juce::Rectangle<float>(38.0f, 206.0f, 74.0f, 128.0f);
-    g.setColour(juce::Colour(Palette::kSceneBg));
-    g.fillRoundedRectangle(sceneBox, 3.0f);
-    g.setColour(juce::Colour(0xFF1A2A47));
-    g.drawRoundedRectangle(sceneBox, 3.0f, 0.9f);
-
     // Physical glowing crimson-red round LEDs to the left of Scene 2 (top) & Scene 1 (bottom)
     drawRoundLed(g, 48.0f, 231.0f, 3.8f, juce::Colour(Palette::kLedRed), snap_.ledScene2, 1.0f);
     drawRoundLed(g, 48.0f, 280.0f, 3.8f, juce::Colour(Palette::kLedRed), snap_.ledScene1, 1.0f);
-
-    // Authentic right-hand CTRL bracket connecting Scene 2 and Scene 1 into the clickable CTRL button
-    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.58f));
-    g.drawLine(94.0f, 231.0f, 106.0f, 231.0f, 1.0f);
-    g.drawLine(106.0f, 231.0f, 106.0f, 255.0f, 1.0f);
-    g.drawLine(106.0f, 255.0f, 102.0f, 255.0f, 1.0f);
-    g.drawLine(106.0f, 255.0f, 106.0f, 280.0f, 1.0f);
-    g.drawLine(94.0f, 280.0f, 106.0f, 280.0f, 1.0f);
-
-    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
-    g.setFont(fontCondensed(10.5f));
-    g.drawText("SCENE", int(sceneBox.getX()), int(sceneBox.getBottom() - 22.0f), int(sceneBox.getWidth()), 14,
-               juce::Justification::centred);
 
     // All 8 authentic 4-color horizontal banded Knob Cards
     for (int i = 0; i < 8; ++i) {
@@ -1169,9 +1155,6 @@ void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
     g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.62f));
     g.setFont(fontCondensed(9.0f));
     g.drawText("AN1x OS v1.04", 718, 78, 188, 14, juce::Justification::centredRight);
-
-    // Full-width dark-glass YSS233 MDSP multi-effects bar along bottom of unified black bezel
-    drawMdspStrip(g, mdspStripRect_);
 }
 
 // -----------------------------------------------------------------------------
@@ -1490,20 +1473,79 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     g.drawText("FEEDBACK", int(vcfBox.getX() + 18.0f), int(fbY + 1.0f), 84, 10, juce::Justification::centred);
 }
 
+void An1xPanel::rebuildStaticBackdropIfNeeded(float scale) {
+    const float clampedScale = std::clamp(scale, 0.5f, 2.0f);
+    const int pw = std::max(1, static_cast<int>(std::lround(static_cast<float>(getWidth()) * clampedScale)));
+    const int ph = std::max(1, static_cast<int>(std::lround(static_cast<float>(getHeight()) * clampedScale)));
+    if (staticBackdrop_.isValid()
+        && staticBackdrop_.getWidth() == pw
+        && staticBackdrop_.getHeight() == ph
+        && std::abs(staticBackdropScale_ - clampedScale) < 0.01f) {
+        return;
+    }
+    staticBackdropScale_ = clampedScale;
+    staticBackdrop_ = juce::Image(juce::Image::RGB, pw, ph, true);
+    juce::Graphics bg(staticBackdrop_);
+    bg.addTransform(juce::AffineTransform::scale(
+        static_cast<float>(pw) / std::max(1.0f, static_cast<float>(getWidth())),
+        static_cast<float>(ph) / std::max(1.0f, static_cast<float>(getHeight()))));
+    drawMoldedBlueChassis(bg);
+    // Static left slate-blue L-inlay + VOLUME/SCENE boxes MUST paint behind drawDisplayBezel (x=28..616 vs bezel x=562)
+    const auto inlay = juce::Rectangle<float>(28.0f, 62.0f, 588.0f, 282.0f);
+    bg.setColour(juce::Colour(Palette::kInlayBg));
+    bg.fillRoundedRectangle(inlay, 3.0f);
+    bg.setColour(juce::Colour(Palette::kInlayBorder));
+    bg.drawRoundedRectangle(inlay, 3.0f, 1.0f);
+
+    const auto volBox = juce::Rectangle<float>(38.0f, 72.0f, 74.0f, 128.0f);
+    bg.setColour(juce::Colour(Palette::kBezelBlack));
+    bg.fillRoundedRectangle(volBox, 3.0f);
+    bg.setColour(juce::Colour(Palette::kBezelRim));
+    bg.drawRoundedRectangle(volBox, 3.0f, 0.9f);
+    bg.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
+    bg.setFont(fontCondensed(10.5f));
+    bg.drawText("VOLUME", int(volBox.getX()), int(volBox.getBottom() - 24.0f), int(volBox.getWidth()), 14,
+                juce::Justification::centred);
+
+    const auto sceneBox = juce::Rectangle<float>(38.0f, 206.0f, 74.0f, 128.0f);
+    bg.setColour(juce::Colour(Palette::kSceneBg));
+    bg.fillRoundedRectangle(sceneBox, 3.0f);
+    bg.setColour(juce::Colour(0xFF1A2A47));
+    bg.drawRoundedRectangle(sceneBox, 3.0f, 0.9f);
+    bg.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.58f));
+    bg.drawLine(94.0f, 231.0f, 106.0f, 231.0f, 1.0f);
+    bg.drawLine(106.0f, 231.0f, 106.0f, 255.0f, 1.0f);
+    bg.drawLine(106.0f, 255.0f, 102.0f, 255.0f, 1.0f);
+    bg.drawLine(106.0f, 255.0f, 106.0f, 280.0f, 1.0f);
+    bg.drawLine(94.0f, 280.0f, 106.0f, 280.0f, 1.0f);
+    bg.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
+    bg.setFont(fontCondensed(10.5f));
+    bg.drawText("SCENE", int(sceneBox.getX()), int(sceneBox.getBottom() - 22.0f), int(sceneBox.getWidth()), 14,
+                juce::Justification::centred);
+
+    drawDisplayBezel(bg);
+    drawKeypadAndPerfLegends(bg);
+    drawAn1xGoldEmblem(bg);
+}
+
 void An1xPanel::paint(juce::Graphics& g) {
     const int activeGroup = getActiveKnobGroupIndex();
-    drawMoldedBlueChassis(g);
+    const float physScale = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    rebuildStaticBackdropIfNeeded(physScale);
+    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+    g.drawImage(staticBackdrop_, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+
     drawTopStudioBar(g);
     drawLeftInlayAndKnobs(g, activeGroup);
-    drawDisplayBezel(g);
-    drawKeypadAndPerfLegends(g);
-    drawAn1xGoldEmblem(g);
+    drawMdspStrip(g, mdspStripRect_);
     drawSignalSchematic(g, schematicRect_, activeGroup);
 }
 
 void An1xPanel::setScrollWheelEnabled(bool enabled) {
     masterSlider_.setScrollWheelEnabled(enabled);
     for (auto& k : knobs_) k.setScrollWheelEnabled(enabled);
+    editRotary_.setScrollWheelEnabled(enabled);
+    modWheel_.setScrollWheelEnabled(enabled);
 }
 
 void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
@@ -1618,13 +1660,15 @@ public:
                    fegRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
 
         static constexpr uint32_t kTrackCols[4] = { 0xFF39C5BBu, 0xFFF2B441u, 0xFFE6534Bu, 0xFF63A8FFu };
-        const size_t fegBase = 0x0040u;
+        // AN1x Edit Buffer: Voice Common = +0x0000..+0x0067 (104 B), Free EG = +0x0068..+0x0367 (4 x 192 B).
+        constexpr size_t kFegBase = 0x0068u;
+        constexpr size_t kFegTrackStride = 192u;
         for (int t = 0; t < 4; ++t) {
             juce::Path path;
             for (int pt = 0; pt < 32; ++pt) {
-                const uint8_t raw = proc_.readEditBufferByte(fegBase + static_cast<size_t>(t * 64 + pt)) & 0x7Fu;
+                const uint8_t raw = proc_.readEditBufferByte(kFegBase + static_cast<size_t>(t) * kFegTrackStride + static_cast<size_t>(pt * 6));
                 const float x = fegRect_.getX() + 10.0f + (fegRect_.getWidth() - 20.0f) * (float(pt) / 31.0f);
-                const float y = fegRect_.getBottom() - 10.0f - (fegRect_.getHeight() - 32.0f) * (float(raw) / 127.0f);
+                const float y = fegRect_.getBottom() - 10.0f - (fegRect_.getHeight() - 32.0f) * (float(raw) / 255.0f);
                 if (pt == 0) path.startNewSubPath(x, y);
                 else path.lineTo(x, y);
             }
@@ -1664,7 +1708,12 @@ public:
         g.setFont(juce::FontOptions(11.0f));
         g.drawText("16-SLOT CONTROL MATRIX (SRAM Live View)", matRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
 
-        const size_t matBase = 0x0240u;
+        const auto snap = proc_.getUiSnapshot();
+        const size_t sceneOff = (snap.ledScene2 && !snap.ledScene1)
+            ? openan1x::AN1xBoard::kScene2Offset
+            : openan1x::AN1xBoard::kScene1Offset;
+        // Each AN1x Scene (0x74 bytes) stores its 16-slot Control Matrix at +0x44..+0x73 (16 x 3 bytes).
+        const size_t matBase = (sceneOff - openan1x::AN1xBoard::kEditBufOffset) + 0x0044u;
         const float rowH = (matRect_.getHeight() - 28.0f) / 8.0f;
         const float halfW = (matRect_.getWidth() - 20.0f) * 0.5f;
         g.setFont(juce::FontOptions(10.0f));
@@ -1719,8 +1768,10 @@ private:
             const float fx = std::clamp((p.x - (fegRect_.getX() + 10.0f)) / std::max(1.0f, fegRect_.getWidth() - 20.0f), 0.0f, 1.0f);
             const float fy = std::clamp((fegRect_.getBottom() - 10.0f - p.y) / std::max(1.0f, fegRect_.getHeight() - 32.0f), 0.0f, 1.0f);
             const int pt = std::clamp(juce::roundToInt(fx * 31.0f), 0, 31);
-            const uint8_t val = static_cast<uint8_t>(std::clamp(juce::roundToInt(fy * 127.0f), 0, 127));
-            proc_.writeEditBufferByte(0x0040u + static_cast<size_t>(activeTrack_ * 64 + pt), val);
+            const uint8_t val = static_cast<uint8_t>(std::clamp(juce::roundToInt(fy * 255.0f), 0, 255));
+            const size_t base = 0x0068u + static_cast<size_t>(activeTrack_) * 192u + static_cast<size_t>(pt * 6);
+            for (size_t k = 0; k < 6; ++k)
+                proc_.writeEditBufferByte(base + k, val);
             repaint();
             return;
         }

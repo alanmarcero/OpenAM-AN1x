@@ -250,6 +250,38 @@ float MdspEffects::readInterp(const std::vector<float>& buf, int writeIdx, float
     return buf[size_t(i0)] * (1.0f - frac) + buf[size_t(i1)] * frac;
 }
 
+static const std::array<float, 2048> kSin01Lut = [] {
+    std::array<float, 2048> t{};
+    for (size_t i = 0; i < 2048; ++i)
+        t[i] = std::sin(kTwoPi * static_cast<float>(i) / 2048.0f);
+    return t;
+}();
+
+inline float fastSin01(float ph01) noexcept {
+    const float f = (ph01 - std::floor(ph01)) * 2048.0f;
+    const int i0 = static_cast<int>(f) & 2047;
+    const int i1 = (i0 + 1) & 2047;
+    const float frac = f - std::floor(f);
+    return kSin01Lut[static_cast<size_t>(i0)]
+         + frac * (kSin01Lut[static_cast<size_t>(i1)] - kSin01Lut[static_cast<size_t>(i0)]);
+}
+
+inline float fastCos01(float ph01) noexcept {
+    return fastSin01(ph01 + 0.25f);
+}
+
+inline float fastTanhF(float x) noexcept {
+    const float a = std::abs(x);
+    if (a <= 2.5f) {
+        const float x2 = x * x;
+        return x * (135135.0f + x2 * (17325.0f + x2 * (378.0f + x2)))
+                 / (135135.0f + x2 * (62370.0f + x2 * (3150.0f + 28.0f * x2)));
+    }
+    if (a >= 9.0f)
+        return x > 0.0f ? 1.0f : -1.0f;
+    return std::tanh(x);
+}
+
 void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR) {
     if (!params_.enabled) {
         outL = dryL;
@@ -271,9 +303,9 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
         float s0 = 0.0f, c0 = 1.0f, s1 = 0.0f, s2 = 0.0f;
         if (params_.variType <= 6) {
             constexpr float kSin120 = 0.86602540378443864676f;
-            s0 = std::sin(kTwoPi * lfoPhase_);
+            s0 = fastSin01(lfoPhase_);
             if (params_.variType == 1 || params_.variType == 2 || params_.variType == 4) {
-                c0 = std::cos(kTwoPi * lfoPhase_);
+                c0 = fastCos01(lfoPhase_);
                 s1 = -0.5f * s0 + kSin120 * c0;
                 s2 = -0.5f * s0 - kSin120 * c0;
             }
@@ -348,10 +380,10 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
                 rotDrumPhase_ += (0.3f + (std::min(159.0f, float(params_.variP1)) / 159.0f) * 2.5f) / float(kSampleRate);
                 if (rotHornPhase_ >= 1.0f) rotHornPhase_ -= 1.0f;
                 if (rotDrumPhase_ >= 1.0f) rotDrumPhase_ -= 1.0f;
-                const float hSin = std::sin(kTwoPi * rotHornPhase_);
-                const float hCos = std::cos(kTwoPi * rotHornPhase_);
-                const float dSin = std::sin(kTwoPi * rotDrumPhase_);
-                const float dCos = std::cos(kTwoPi * rotDrumPhase_);
+                const float hSin = fastSin01(rotHornPhase_);
+                const float hCos = fastCos01(rotHornPhase_);
+                const float dSin = fastSin01(rotDrumPhase_);
+                const float dCos = fastCos01(rotDrumPhase_);
                 constexpr float aXover = 0.108f; // ~800 Hz @ 44.1 kHz
                 rotLpL_ = flushDenorm(rotLpL_ + aXover * (sigL - rotLpL_));
                 rotLpR_ = flushDenorm(rotLpR_ + aXover * (sigR - rotLpR_));
@@ -368,13 +400,18 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
             }
             case 8: { // Pitch Change (dual-tap Hann-windowed granular pitch shifter)
                 constexpr float kWin = 1024.0f;
-                const float semi = float(std::clamp<int>(params_.variP1, 0, 48) - 24);
-                const float fine = float(std::clamp<int>(params_.variP2, 0, 100) - 50) * 0.01f;
-                const float ratio = std::pow(2.0f, (semi + fine) / 12.0f);
+                if (params_.variP1 != cachedPitchP1_ || params_.variP2 != cachedPitchP2_) {
+                    cachedPitchP1_ = params_.variP1;
+                    cachedPitchP2_ = params_.variP2;
+                    const float semi = float(std::clamp<int>(params_.variP1, 0, 48) - 24);
+                    const float fine = float(std::clamp<int>(params_.variP2, 0, 100) - 50) * 0.01f;
+                    cachedPitchRatio_ = std::pow(2.0f, (semi + fine) / 12.0f);
+                }
+                const float ratio = cachedPitchRatio_;
                 pitchPhase_ += (1.0f - ratio) / kWin;
                 pitchPhase_ -= std::floor(pitchPhase_);
                 const float pB = pitchPhase_ + 0.5f - std::floor(pitchPhase_ + 0.5f);
-                const float wA = 0.5f * (1.0f - std::cos(kTwoPi * pitchPhase_));
+                const float wA = 0.5f * (1.0f - fastCos01(pitchPhase_));
                 const float wB = 1.0f - wA;
                 const float dA = 16.0f + pitchPhase_ * kWin;
                 const float dB = 16.0f + pB * kWin;
@@ -390,18 +427,22 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
                 const float drive = 1.0f + (std::min(100.0f, float(params_.variP2)) / 100.0f) * 6.0f;
                 const float hL = sigL - excHpL_;
                 const float hR = sigR - excHpR_;
-                sigL += std::tanh(hL * drive) * wet * 0.45f;
-                sigR += std::tanh(hR * drive) * wet * 0.45f;
+                sigL += fastTanhF(hL * drive) * wet * 0.45f;
+                sigR += fastTanhF(hR * drive) * wet * 0.45f;
                 additive = true;
                 break;
             }
             case 10: { // Compressor (stereo-linked peak follower)
-                const float attMs = 0.3f + (std::min(19.0f, float(params_.variP1)) / 19.0f) * 39.7f;
-                const float relMs = 30.0f + (std::min(15.0f, float(params_.variP2)) / 15.0f) * 570.0f;
-                const float attC = std::exp(-1.0f / (attMs * msToSamp));
-                const float relC = std::exp(-1.0f / (relMs * msToSamp));
+                if (params_.variP1 != cachedCompP1_ || params_.variP2 != cachedCompP2_) {
+                    cachedCompP1_ = params_.variP1;
+                    cachedCompP2_ = params_.variP2;
+                    const float attMs = 0.3f + (std::min(19.0f, float(params_.variP1)) / 19.0f) * 39.7f;
+                    const float relMs = 30.0f + (std::min(15.0f, float(params_.variP2)) / 15.0f) * 570.0f;
+                    cachedCompAttC_ = std::exp(-1.0f / (attMs * msToSamp));
+                    cachedCompRelC_ = std::exp(-1.0f / (relMs * msToSamp));
+                }
                 const float pk = std::max(std::fabs(sigL), std::fabs(sigR));
-                const float c = (pk > compEnv_) ? attC : relC;
+                const float c = (pk > compEnv_) ? cachedCompAttC_ : cachedCompRelC_;
                 compEnv_ = flushDenorm(c * compEnv_ + (1.0f - c) * pk);
                 const float thrDb = float(std::clamp<int>(params_.variP3, 0, 42) - 48);
                 const float ratio = kCompRatios[std::min<uint16_t>(params_.variP4, 7u)];
@@ -444,8 +485,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
                 const float dNorm = std::min(100.0f, float(params_.variP1)) / 100.0f;
                 const float drive = 3.0f + dNorm * 18.0f;
                 const float outG  = std::clamp(float(params_.variOut) / 100.0f, 0.0f, 1.0f) * 0.65f;
-                fxL = std::clamp(std::tanh(sigL * drive) * 1.15f, -0.85f, 0.85f) * outG;
-                fxR = std::clamp(std::tanh(sigR * drive) * 1.15f, -0.85f, 0.85f) * outG;
+                fxL = std::clamp(fastTanhF(sigL * drive) * 1.15f, -0.85f, 0.85f) * outG;
+                fxR = std::clamp(fastTanhF(sigR * drive) * 1.15f, -0.85f, 0.85f) * outG;
                 insertMix = true;
                 break;
             }
@@ -453,8 +494,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
                 const float dNorm = std::min(100.0f, float(params_.variP1)) / 100.0f;
                 const float drive = 1.6f + dNorm * 6.5f;
                 const float outG  = std::clamp(float(params_.variOut) / 100.0f, 0.0f, 1.0f) * 0.72f;
-                const float shL = std::tanh(sigL * drive + 0.08f * sigL * sigL * drive) * outG;
-                const float shR = std::tanh(sigR * drive + 0.08f * sigR * sigR * drive) * outG;
+                const float shL = fastTanhF(sigL * drive + 0.08f * sigL * sigL * drive) * outG;
+                const float shR = fastTanhF(sigR * drive + 0.08f * sigR * sigR * drive) * outG;
                 constexpr float aWarm = 0.45f; // ~4.2 kHz
                 drvLp_[0][0] = flushDenorm(drvLp_[0][0] + aWarm * (shL - drvLp_[0][0]));
                 drvLp_[1][0] = flushDenorm(drvLp_[1][0] + aWarm * (shR - drvLp_[1][0]));
@@ -469,8 +510,8 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
                 const float outG  = std::clamp(float(params_.variOut) / 100.0f, 0.0f, 1.0f) * 0.72f;
                 const int lpfIdx  = (params_.variP3 >= 34 && params_.variP3 <= 60) ? int(params_.variP3) : 44;
                 const float aCab  = std::clamp(kTwoPi * freqFromIdx(lpfIdx) / float(kSampleRate), 0.08f, 0.75f);
-                const float shL = std::tanh(sigL * drive + 0.12f * sigL * sigL * drive) * outG;
-                const float shR = std::tanh(sigR * drive + 0.12f * sigR * sigR * drive) * outG;
+                const float shL = fastTanhF(sigL * drive + 0.12f * sigL * sigL * drive) * outG;
+                const float shR = fastTanhF(sigR * drive + 0.12f * sigR * sigR * drive) * outG;
                 drvLp_[0][0] = flushDenorm(drvLp_[0][0] + aCab * (shL - drvLp_[0][0]));
                 drvLp_[0][1] = flushDenorm(drvLp_[0][1] + aCab * (drvLp_[0][0] - drvLp_[0][1]));
                 drvLp_[1][0] = flushDenorm(drvLp_[1][0] + aCab * (shR - drvLp_[1][0]));

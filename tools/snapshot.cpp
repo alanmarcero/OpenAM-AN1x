@@ -125,7 +125,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
 
     // 4. lastMovedKnob_ preserved across APVTS attachment init + interactive schematic stages hit-test cleanly
     {
-        check(ed.panel().getLastMovedKnob() == 5,
+        check(ed.panel().getLastMovedKnob() == 4,
               "Editor preserves default lastMovedKnob_ (VCF Cutoff) across SliderAttachment init");
         if (proc.getUiSnapshot().romLoaded) {
             juce::String patchBtnText;

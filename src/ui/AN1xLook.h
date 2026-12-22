@@ -135,6 +135,7 @@ public:
 
     void setSelectedIndex(int idx, bool notify = false);
     int getSelectedIndex() const { return selectedIndex_; }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
 
     std::function<void(int idx0to5)> onSelect;
 
@@ -147,6 +148,7 @@ public:
 private:
     int selectedIndex_ = 0;
     int hoverIndex_    = -1;
+    bool scrollWheelEnabled_ = true;
 
     juce::Rectangle<float> getDialRect() const;
     juce::Rectangle<float> getRowRect(int idx) const;
@@ -161,6 +163,8 @@ public:
 
     void setValue(float v, bool notify = false);
     float getValue() const { return value_; }
+    void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
+    bool isDragging() const noexcept { return dragging_; }
 
     std::function<void(float)> onChange;
 
@@ -174,6 +178,8 @@ public:
 private:
     juce::String name_;
     bool springReturn_ = false;
+    bool scrollWheelEnabled_ = true;
+    bool dragging_ = false;
     float value_ = 0.0f;
     float dragStartVal_ = 0.0f;
     float dragStartY_ = 0.0f;
@@ -184,6 +190,9 @@ class RibbonControl : public juce::Component, public juce::SettableTooltipClient
 public:
     RibbonControl();
     ~RibbonControl() override;
+
+    void setState(float x0to1, float z0to1, bool touched);
+    bool isTouched() const noexcept { return touched_; }
 
     std::function<void(float x0to1, float z0to1, bool touched)> onTouch;
 
