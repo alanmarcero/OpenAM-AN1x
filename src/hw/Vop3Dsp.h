@@ -4,6 +4,7 @@
  * Adapted for OpenAN1x (Yamaha AN1x Dual-VOP3 Hardware Emulator).
  */
 #pragma once
+#include <cstddef>
 
 #include "Yss236Core.h"
 #include <cstdint>

@@ -1,3 +1,4 @@
+#include <algorithm>
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
@@ -747,6 +748,9 @@ static void verifyStuckNotes(const juce::File& rom) {
 }
 
 int main(int argc, char** argv) {
+#if JUCE_LINUX
+    juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
+#endif
     juce::ScopedJuceInitialiser_GUI gui;
 
     juce::String outPath = "docs/screenshots/preview.png";
