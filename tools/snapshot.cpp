@@ -526,6 +526,133 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                   "Analog Unison Ensemble APVTS parameters & stereo DSP stage verified");
         }
 
+        // Verify Vop3Dsp EG release from peak (target 0x0200 disabled), near-target retrigger, and smooth flat hold
+        {
+            auto dspPtr = std::make_unique<openan1x::Vop3Dsp>();
+            auto& dsp = *dspPtr;
+            dsp.writeReg(openan1x::vop3reg::SELECT, 0);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 511);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0xFF);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 0x0200);
+            dsp.writeReg(openan1x::vop3reg::EG_AIM, 0);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 84);
+            const bool peakRelUnfrozen = (dsp.getEg(0).flat == 0 && dsp.getEg(0).side == 0);
+            std::vector<double> relSteps(882);
+            std::generate(relSteps.begin(), relSteps.end(), [&] {
+                dsp.runSample();
+                return dsp.getEg(0).level;
+            });
+            const bool peakRelDecays = peakRelUnfrozen && relSteps.front() < 511.0
+                                    && relSteps.back() > 10.0 && relSteps.back() < 300.0;
+
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0xFF);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 255);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0xFF);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 256);
+            dsp.writeReg(openan1x::vop3reg::EG_AIM, 405);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 54);
+            const bool retrigUnfrozen = (dsp.getEg(0).flat == 0 && dsp.getEg(0).side == -1);
+            std::vector<double> atkSteps(16);
+            std::generate(atkSteps.begin(), atkSteps.end(), [&] {
+                dsp.runSample();
+                return dsp.getEg(0).level;
+            });
+            const bool retrigCrossed = retrigUnfrozen && atkSteps.front() == 256.0
+                                    && (dsp.getDoneMask() & 1u) != 0u;
+
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0xFF);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 255);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 0xFF);
+            dsp.writeReg(openan1x::vop3reg::EG_TARGET, 256);
+            dsp.writeReg(openan1x::vop3reg::EG_AIM, 256);
+            dsp.writeReg(openan1x::vop3reg::EG_RATE, 54);
+            constexpr int32_t kExpectedFlat = static_cast<int32_t>(openan1x::Vop3Dsp::FEG_FLAT_S * openan1x::Vop3Dsp::SR);
+            const bool holdArmed = (dsp.getEg(0).flat == kExpectedFlat);
+            double prevLv = dsp.getEg(0).level;
+            double maxStep = 0.0;
+            std::vector<double> holdSteps(static_cast<size_t>(kExpectedFlat));
+            std::generate(holdSteps.begin(), holdSteps.end(), [&] {
+                dsp.runSample();
+                const double lv = dsp.getEg(0).level;
+                maxStep = std::max(maxStep, std::fabs(lv - prevLv));
+                prevLv = lv;
+                return lv;
+            });
+            const bool holdSmooth = holdArmed && maxStep < 0.25 && dsp.getEg(0).level == 256.0
+                                 && (dsp.getDoneMask() & 1u) != 0u;
+            check(peakRelDecays && retrigCrossed && holdSmooth,
+                  "Vop3Dsp EG avoids 0.78 s freeze on peak release/retrigger and eases flat holds without snap");
+        }
+
+        // Verify full processor + AnalogUnisonEnsemble smooth exponential release tail when live ROM is present
+        if (p1.getUiSnapshot().romLoaded) {
+            auto relProcPtr = std::make_unique<OpenAN1xProcessor>();
+            auto& relProc = *relProcPtr;
+            relProc.setPlayConfigDetails(0, 2, 48000.0, 480);
+            relProc.prepareToPlay(48000.0, 480);
+            if (const auto* brass = relProc.patchManager().findByUri("rom_factory::004"))
+                relProc.loadPatchRecord(suite::PatchRecord(*brass));
+            if (auto* fx = relProc.apvts.getParameter("fx_enabled"))
+                fx->setValueNotifyingHost(0.0f);
+            if (auto* uOn = relProc.apvts.getParameter("openam_unison_on"))
+                uOn->setValueNotifyingHost(1.0f);
+            if (auto* uVoices = relProc.apvts.getParameter("openam_unison_voices"))
+                uVoices->setValueNotifyingHost(uVoices->convertTo0to1(6.0f));
+
+            juce::AudioBuffer<float> win(2, 480);
+            auto stepWin = [&](juce::MidiBuffer& midi, float* outPeak) {
+                win.clear();
+                relProc.processBlock(win, midi);
+                midi.clear();
+                if (outPeak != nullptr)
+                    *outPeak = std::max(*outPeak, win.getMagnitude(0, 480));
+                const float rL = win.getRMSLevel(0, 0, 480);
+                const float rR = win.getRMSLevel(1, 0, 480);
+                return std::sqrt(0.5f * (rL * rL + rR * rR));
+            };
+
+            juce::MidiBuffer midi;
+            std::vector<float> settle(30);
+            std::generate(settle.begin(), settle.end(), [&] { return stepWin(midi, nullptr); });
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 72, 56), 0);
+            std::vector<float> ccSettle(5);
+            std::generate(ccSettle.begin(), ccSettle.end(), [&] { return stepWin(midi, nullptr); });
+
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60, juce::uint8(100)), 0);
+            std::vector<float> holdRms(50);
+            std::generate(holdRms.begin(), holdRms.end(), [&] { return stepWin(midi, nullptr); });
+            const float sustainRms = 0.25f * (holdRms[46] + holdRms[47] + holdRms[48] + holdRms[49]);
+
+            midi.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+            std::vector<float> relRms(250);
+            int winIdx = 0;
+            float tailPeak = 0.0f;
+            std::generate(relRms.begin(), relRms.end(), [&] {
+                float* pkPtr = (winIdx >= 230) ? &tailPeak : nullptr;
+                ++winIdx;
+                return stepWin(midi, pkPtr);
+            });
+
+            auto toDb = [sustainRms](float rms) {
+                return 20.0f * std::log10(std::max(rms, 1.0e-9f) / std::max(sustainRms, 1.0e-9f));
+            };
+            const int deepTailWins = static_cast<int>(std::count_if(relRms.begin(), relRms.end(), [&](float rms) {
+                const float db = toDb(rms);
+                return db >= -80.0f && db <= -55.0f;
+            }));
+            const bool hasCliff = std::adjacent_find(relRms.begin(), relRms.end(), [&](float prev, float next) {
+                const float prevDb = toDb(prev);
+                const float dropDb = prevDb - toDb(next);
+                if (prevDb > -38.0f && next < 1.0e-4f) return true;
+                return prevDb > -75.0f && dropDb > 12.0f;
+            }) != relRms.end();
+            check(sustainRms > 0.02f && !hasCliff && deepTailWins >= 10 && tailPeak < 1.0e-4f,
+                  "MajorBrass dry + 6v AnalogUnisonEnsemble release fades smoothly through -55..-80 dB to silence");
+        }
+
         const auto tmpAn1 = juce::File::createTempFile(".an1x_test.an1");
         std::vector<uint8_t> an1Data(16 + 0x0496u, 0x33u);
         std::memcpy(an1Data.data(), "AN1x", 4);

@@ -199,23 +199,39 @@ void Vop3Dsp::egWrite(int n, uint32_t reg, uint16_t v) {
     Eg& g = eg_[n];
     if (reg == EG_AIM) {
         g.aim = int16_t(v);
-        return;
     }
+    if (reg == EG_TARGET) {
+        g.target = int16_t(v);
+    }
+    const bool hasTarget = (g.target >= -512 && g.target <= 511);
+    const double targetLevel = g.target;
     if (reg == EG_RATE) {
         g.rate = uint8_t(v);
         g.k = 1.0 - std::exp(-std::log(3.0) / (FEG_SEG_S * SR * std::exp2(g.rate / FEG_RATE_OCT)));
         done_ &= uint16_t(~(1u << n)); // acknowledge segment completion
-    } else {
-        g.target = int16_t(v);
-    }
-    if (!g.rate) {
-        g.level = double(g.target);
+        if (!g.rate) {
+            const double aimClamped = std::clamp(double(g.aim), -512.0, 511.0);
+            g.level = hasTarget ? targetLevel : aimClamped;
+            g.side = 0;
+            g.flat = 0;
+        }
+        return;
     }
     if (reg == EG_TARGET) {
-        double d = g.level - double(g.target);
-        g.side = (d > 0.0) ? 1 : (d < 0.0 ? -1 : 0);
-        g.flat = (g.side && std::fabs(d) <= 2.0) ? int32_t(FEG_FLAT_S * SR) : 0;
+        if (!g.rate && hasTarget) {
+            g.level = targetLevel;
+        }
+        const double d = g.level - targetLevel;
+        g.side = 0;
+        if (hasTarget && d > 0.0) g.side = 1;
+        if (hasTarget && d < 0.0) g.side = -1;
     }
+
+    // Arm the 0.78 s flat-hold timer only when target comparator is enabled in [-512, 511] and aim == target.
+    constexpr int32_t kFlatSamples = static_cast<int32_t>(FEG_FLAT_S * SR);
+    const bool isFlatHold = hasTarget && g.side != 0 && g.aim == g.target
+                         && std::fabs(g.level - targetLevel) <= 2.0;
+    g.flat = isFlatHold ? kFlatSamples : 0;
 }
 
 float Vop3Dsp::evalLfo(int n) const {
@@ -246,12 +262,11 @@ void Vop3Dsp::runSample() {
     for (int n = 0; n < 16; ++n) {
         Eg& g = eg_[n];
         if (g.rate && g.rate != 255) {
-            if (g.flat) {
-                if (!--g.flat) g.level = double(g.target);
-            } else {
-                g.level = std::clamp(g.level + (double(g.aim) - g.level) * g.k, -512.0, 511.0);
-            }
-            if (g.side && !g.flat && (g.level - double(g.target)) * double(g.side) <= 0.0) {
+            g.level = std::clamp(g.level + (double(g.aim) - g.level) * g.k, -512.0, 511.0);
+            const bool flatDone = (g.flat > 0) && (--g.flat == 0);
+            const bool crossed = (g.flat == 0) && (g.side != 0)
+                              && ((g.level - double(g.target)) * double(g.side) <= 0.0);
+            if (flatDone || crossed) {
                 g.level = double(g.target);
                 g.side = 0;
                 done_ |= uint16_t(1u << n);
