@@ -1,3 +1,4 @@
+#include <algorithm>
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "hw/AN1xBoard.h"
 #include <cmath>
