@@ -8,7 +8,7 @@
 namespace an1xui {
 
 struct Palette {
-    // 1997 Yamaha AN1x matte metallic slate-indigo molded chassis
+    // 1997 AN1x matte metallic slate-indigo molded chassis
     static constexpr uint32_t kChassisHi     = 0xFF34507F;
     static constexpr uint32_t kChassisMid    = 0xFF28406A;
     static constexpr uint32_t kChassisDeep   = 0xFF1D3155;
@@ -45,7 +45,7 @@ struct Palette {
     static constexpr uint32_t kLedTeal       = 0xFF32D1A6;
     static constexpr uint32_t kLedAmber      = 0xFFF3B14B;
 
-    // Transreflective backlit sage-green Yamaha AN1x LCD
+    // Transreflective backlit sage-green AN1x LCD
     static constexpr uint32_t kLcdCtr         = 0xFFB8CFA2;
     static constexpr uint32_t kLcdEdge        = 0xFF8AA379;
     static constexpr uint32_t kLcdStandbyCtr  = 0xFF778A6E;
@@ -58,11 +58,11 @@ struct Palette {
 juce::Font fontCondensed(float heightPx);
 juce::Font fontSemiCondensed(float heightPx);
 
-// Draw a round physical crimson/green/amber Yamaha panel LED with soft halo
+// Draw a round physical crimson/green/amber panel LED with soft halo
 void drawRoundLed(juce::Graphics& g, float cx, float cy, float radius,
                   juce::Colour col, bool lit, float intensity = 1.0f);
 
-// Draw a sculpted 1997 Yamaha AN1x matte-black tapered pointer knob
+// Draw a sculpted 1997 AN1x matte-black tapered pointer knob
 void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
                   float angleRad, bool highlighted, bool drawTicks);
 
@@ -82,7 +82,7 @@ public:
                            const juce::Colour* textColourToUse) override;
 };
 
-// Authentic Yamaha AN1x tactile hardware button
+// Authentic AN1x tactile hardware button
 class An1xButton : public juce::Component, public juce::SettableTooltipClient {
 public:
     enum class Style {
@@ -109,6 +109,7 @@ public:
 
     std::function<void(bool pressed)> onStateChange;
     std::function<void()> onClick;
+    std::function<void()> onRightClick;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent&) override;
@@ -128,7 +129,7 @@ private:
     bool hovered_ = false;
 };
 
-// Authentic 6-position Yamaha AN1x teardrop Edit Rotary selector with clickable menu rows
+// Authentic 6-position AN1x teardrop Edit Rotary selector with clickable menu rows
 class EditRotaryControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     EditRotaryControl();
@@ -155,7 +156,7 @@ private:
     int hitTestRow(juce::Point<float> p) const;
 };
 
-// Authentic 1997 Yamaha AN1x recessed ribbed cylindrical Pitch Bend / Modulation Wheel
+// Authentic 1997 AN1x recessed ribbed cylindrical Pitch Bend / Modulation Wheel
 class WheelControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     WheelControl(const juce::String& name, bool springReturn);
@@ -185,7 +186,7 @@ private:
     float dragStartY_ = 0.0f;
 };
 
-// Authentic Yamaha AN1x horizontal recessed matte-black X/Z Ribbon Controller
+// Authentic AN1x horizontal recessed matte-black X/Z Ribbon Controller
 class RibbonControl : public juce::Component, public juce::SettableTooltipClient {
 public:
     RibbonControl();

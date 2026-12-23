@@ -279,7 +279,7 @@ void AN1xBoard::clearAllSwitches() {
 void AN1xBoard::bootDiagnosticMode() {
     if (!romLoaded_) return;
     reset(true);
-    // Hold authentic Yamaha AN1x Factory Test Mode combo (Ten 0 + PgDec + PgInc) through boot check @0x00E838
+    // Hold authentic AN1x Factory Test Mode combo (Ten 0 + PgDec + PgInc) through boot check @0x00E838
     setPanelSwitch(SwitchId::Ten0, true);
     setPanelSwitch(SwitchId::PgDec, true);
     setPanelSwitch(SwitchId::PgInc, true);
@@ -427,7 +427,7 @@ void AN1xBoard::decayMeters() {
 }
 
 void AN1xBoard::syncEffectsFromSram() {
-    // Sync authentic Yamaha AN1x Voice Common FX parameters from live Edit Buffer @ 0x229100
+    // Sync authentic AN1x Voice Common FX parameters from live Edit Buffer @ 0x229100
     auto readU14 = [](const uint8_t* ptr) noexcept -> uint16_t {
         return uint16_t((uint16_t(ptr[0] & 0x7Fu) << 7) | uint16_t(ptr[1] & 0x7Fu));
     };
@@ -533,7 +533,7 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
     if (cycToRun > 0)
         cpuCycleAccum_ -= double(cpu_.runCycles(cycToRun));
 
-    // Run both Yamaha YSS236-F ("VOP3") synthesis DSP chips (Voices 0..4 and Voices 5..9)
+    // Run both YSS236-F ("VOP3") synthesis DSP chips (Voices 0..4 and Voices 5..9)
     if (vop3_[0].isRunning()) vop3_[0].runSample();
     if (vop3_[1].isRunning()) vop3_[1].runSample();
 

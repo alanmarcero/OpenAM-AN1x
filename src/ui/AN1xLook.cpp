@@ -116,7 +116,7 @@ void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
     g.setColour(juce::Colours::black.withAlpha(0.54f));
     g.fillEllipse(cx - baseR + 0.9f, cy - baseR + 2.1f, baseR * 2.0f, baseR * 2.0f);
 
-    // Flared matte-black ABS Yamaha base skirt with subtle molded knurling
+    // Flared matte-black ABS base skirt with subtle molded knurling
     juce::ColourGradient skirt(juce::Colour(0xFF39404D), cx - baseR * 0.45f, cy - baseR * 0.88f,
                                juce::Colour(0xFF090B0F), cx + baseR * 0.55f, cy + baseR * 0.90f, false);
     skirt.addColour(0.45, juce::Colour(0xFF1D222B));
@@ -148,7 +148,7 @@ void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
     g.setColour(juce::Colours::black.withAlpha(0.65f));
     g.drawEllipse(cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 0.85f);
 
-    // Sculpted Yamaha pinched pointer ridge with split two-plane 3D directional lighting
+    // Sculpted pinched pointer ridge with split two-plane 3D directional lighting
     const float sinA = std::sin(angleRad);
     const float cosA = std::cos(angleRad);
     const float perpX = cosA;
@@ -198,7 +198,7 @@ void drawAn1xKnob(juce::Graphics& g, juce::Rectangle<float> bounds,
     g.setColour(juce::Colours::white.withAlpha(0.18f));
     g.strokePath(finFull, juce::PathStrokeType(0.75f));
 
-    // Crisp painted Yamaha white indicator stripe down pointer crest
+    // Crisp painted white indicator stripe down pointer crest
     const float p0 = capR * 0.06f;
     const float p1 = baseR * 0.89f;
     const float x0 = cx + sinA * p0;
@@ -315,7 +315,7 @@ void An1xButton::paint(juce::Graphics& g) {
     const auto outer = getLocalBounds().toFloat();
 
     if (style_ == Style::GroupTile) {
-        // Color-coded Yamaha AN1x Knob Parameter Group tile with left red LED + tactile cap
+        // Color-coded AN1x Knob Parameter Group tile with left red LED + tactile cap
         const auto tile = outer.reduced(0.5f);
         g.setColour(tileBg_);
         g.fillRoundedRectangle(tile, 3.0f);
@@ -391,7 +391,7 @@ void An1xButton::paint(juce::Graphics& g) {
 
     if (style_ == Style::KeypadPill || style_ == Style::ScenePill ||
         style_ == Style::PerfPill || style_ == Style::PerfPillSilver) {
-        // Recessed hardware cutout well + sculpted Yamaha horizontal pill keycap
+        // Recessed hardware cutout well + sculpted horizontal pill keycap
         const float cr = (style_ == Style::KeypadPill) ? 3.5f : 3.0f;
         g.setColour(juce::Colour(0xFF0A0E17));
         g.fillRoundedRectangle(outer, cr + 1.0f);
@@ -479,7 +479,11 @@ void An1xButton::paint(juce::Graphics& g) {
     g.drawFittedText(label_, b.reduced(2.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1);
 }
 
-void An1xButton::mouseDown(const juce::MouseEvent&) {
+void An1xButton::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() && onRightClick) {
+        onRightClick();
+        return;
+    }
     pressed_ = true;
     repaint();
     if (onStateChange) onStateChange(true);
@@ -611,7 +615,7 @@ void EditRotaryControl::mouseWheelMove(const juce::MouseEvent&, const juce::Mous
 }
 
 // -----------------------------------------------------------------------------
-// WheelControl (Authentic 1997 Yamaha AN1x Recessed Ribbed Pitch / Mod Wheel)
+// WheelControl (Authentic 1997 AN1x Recessed Ribbed Pitch / Mod Wheel)
 // -----------------------------------------------------------------------------
 
 WheelControl::WheelControl(const juce::String& name, bool springReturn)
@@ -638,7 +642,7 @@ void WheelControl::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat();
     const auto labelArea = b.removeFromBottom(18.0f);
 
-    // Sturdy authentic 1997 Yamaha AN1x cylindrical wheel slot centered horizontally
+    // Sturdy authentic 1997 AN1x cylindrical wheel slot centered horizontally
     const float slotW = std::min(34.0f, b.getWidth() - 8.0f);
     const auto slotOuter = juce::Rectangle<float>(b.getCentreX() - slotW * 0.5f, b.getY() + 5.0f,
                                                   slotW, b.getHeight() - 11.0f);
@@ -656,7 +660,7 @@ void WheelControl::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(0xFF04060A));
     g.fillRoundedRectangle(slotOuter, 2.2f);
 
-    // Cylindrical matte-black rubberized Yamaha wheel inside slot with realistic studio crown sheen
+    // Cylindrical matte-black rubberized wheel inside slot with realistic studio crown sheen
     const auto wheel = slotOuter.reduced(2.2f, 2.0f);
     juce::ColourGradient cyl(juce::Colour(0xFF080A0F), wheel.getX(), wheel.getY(),
                              juce::Colour(0xFF07090E), wheel.getX(), wheel.getBottom(), false);
@@ -691,7 +695,7 @@ void WheelControl::paint(juce::Graphics& g) {
         g.drawHorizontalLine(int(ry + 1.0f), wheel.getX() + 1.5f, wheel.getRight() - 1.5f);
     }
 
-    // Authentic Yamaha sculpted concave thumb notch (clearly visible at rest on both Pitch and Mod!)
+    // Authentic sculpted concave thumb notch (clearly visible at rest on both Pitch and Mod!)
     const float notchNorm = springReturn_ ? (0.50f - value_ * 0.34f) : (0.76f - value_ * 0.54f);
     const float ny = wheel.getY() + notchNorm * wheel.getHeight();
     const auto notch = juce::Rectangle<float>(wheel.getX() + 0.5f, ny - 5.5f, wheel.getWidth() - 1.0f, 11.0f);
@@ -728,7 +732,7 @@ void WheelControl::paint(juce::Graphics& g) {
         g.drawLine(slotOuter.getRight() + 1.5f, cy, slotOuter.getRight() + 5.0f, cy, 1.25f);
     }
 
-    // Crisp authentic white Yamaha silkscreen legend
+    // Crisp authentic white silkscreen legend
     g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.92f));
     g.setFont(fontCondensed(10.0f));
     g.drawFittedText(name_, labelArea.toNearestInt(), juce::Justification::centred, 1);
@@ -767,7 +771,7 @@ void WheelControl::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWhee
 
 RibbonControl::RibbonControl() {
     setMouseCursor(juce::MouseCursor::CrosshairCursor);
-    setTooltip("Yamaha AN1x X / Z Capacitive Ribbon Controller (horizontal slide = X, vertical = Z pressure)");
+    setTooltip("AN1x X / Z Capacitive Ribbon Controller (horizontal slide = X, vertical = Z pressure)");
 }
 
 RibbonControl::~RibbonControl() {

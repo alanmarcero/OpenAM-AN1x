@@ -9,7 +9,7 @@ namespace an1xui {
 
 namespace {
 
-// Verified against 1997 Yamaha AN1x front panel & AN1xBoard::LedId ordering:
+// Verified against 1997 AN1x front panel & AN1xBoard::LedId ordering:
 //   LedId indices: 0=PtLfo, 1=SyncFm, 2=Vco1, 3=Vco2, 4=MixVcf, 5=Vcf, 6=Vca, 7=Assign
 struct GroupTileSpec {
     const char* label;
@@ -30,7 +30,7 @@ static constexpr std::array<GroupTileSpec, 8> kGroupTiles = {{
     { "ASSIGN",  SwitchId::Assign, 7, Palette::kBandGold,     Palette::kSilkDark  },
 }};
 
-// Authentic 64-parameter 1997 Yamaha AN1x knob silkscreen matrix (8 knobs x 8 groups)
+// Authentic 64-parameter 1997 AN1x knob silkscreen matrix (8 knobs x 8 groups)
 struct KnobCardLegend {
     const char* syncFm;  // Band 0 left  (ledIndex 1)
     const char* pegLfo;  // Band 0 right (ledIndex 0)
@@ -111,7 +111,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     addAndMakeVisible(*nextVoiceBtn_);
 
     loadRomBtn_ = std::make_unique<An1xButton>("LOAD ROM", An1xButton::Style::UtilitySwitch);
-    loadRomBtn_->setTooltip("Load Yamaha AN1x v1.04 1 MB OS ROM (.bin, .zip, or .syx)");
+    loadRomBtn_->setTooltip("Load AN1x v1.04 1 MB OS ROM (.bin, .zip, or .syx)");
     loadRomBtn_->onClick = [this] { openRomChooser(); };
     addAndMakeVisible(*loadRomBtn_);
 
@@ -121,7 +121,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     addAndMakeVisible(*factoryBtn_);
 
     diagBtn_ = std::make_unique<An1xButton>("TEST", An1xButton::Style::UtilitySwitch);
-    diagBtn_->setTooltip("Boot Yamaha AN1x Factory Diagnostic Test Mode (0 + - + +)");
+    diagBtn_->setTooltip("Boot AN1x Factory Diagnostic Test Mode (0 + - + +)");
     diagBtn_->onClick = [this] { processor_.triggerDiagnosticMode(); syncFromProcessor(); };
     addAndMakeVisible(*diagBtn_);
 
@@ -131,7 +131,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     addAndMakeVisible(*chordBtn_);
 
     fxToggleBtn_ = std::make_unique<An1xButton>("FX ON", An1xButton::Style::UtilitySwitch);
-    fxToggleBtn_->setTooltip("Toggle Yamaha YSS233 MDSP Stereo Effects (Variation, Delay, Reverb, EQ)");
+    fxToggleBtn_->setTooltip("Toggle YSS233 MDSP Stereo Effects (Variation, Delay, Reverb, EQ)");
     fxToggleBtn_->setActive(true);
     fxToggleBtn_->onClick = [this] { toggleMdspEffects(); };
     addAndMakeVisible(*fxToggleBtn_);
@@ -252,6 +252,51 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     };
     addAndMakeVisible(editRotary_);
 
+    // Analog Unison Ensemble module
+    unisonOnBtn_ = std::make_unique<An1xButton>("UNISON", An1xButton::Style::UtilitySwitch);
+    unisonOnBtn_->setTooltip("Toggle Zero-Allocation Analog Unison Ensemble (right-click model button for Body & Vintage options)");
+    unisonOnBtn_->onClick = [this] {
+        if (auto* p = processor_.apvts.getParameter("openam_unison_on")) {
+            p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
+            syncFromProcessor();
+        }
+    };
+    unisonOnBtn_->onRightClick = [this] { processor_.midiCc().showMenu("openam_unison_on", *unisonOnBtn_); };
+    addAndMakeVisible(*unisonOnBtn_);
+
+    unisonModelBtn_ = std::make_unique<An1xButton>("ANALOG 60%", An1xButton::Style::UtilitySwitch);
+    unisonModelBtn_->setTooltip("Unison Circuit Model (left-click cycle Classic / Analog 60% / Analog Full, right-click Body & Vintage menu)");
+    unisonModelBtn_->onClick = [this] {
+        if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter("openam_unison_model"))) {
+            const int next = (p->getIndex() + 1) % 3;
+            p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(next)));
+            syncFromProcessor();
+        }
+    };
+    unisonModelBtn_->onRightClick = [this] { openUnisonModelMenu(); };
+    addAndMakeVisible(*unisonModelBtn_);
+
+    auto initUnisonRotary = [this](juce::Slider& s, double defVal, const char* tip) {
+        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        s.setDoubleClickReturnValue(true, defVal);
+        s.setTooltip(tip);
+        s.addMouseListener(&knobHoverListener_, false);
+        addAndMakeVisible(s);
+    };
+    initUnisonRotary(unisonVoicesSlider_, 4.0, "Analog Unison Voices (2..12 stacked stereo cards)");
+    initUnisonRotary(unisonDetuneSlider_, 14.0, "Analog Unison Detune (0..50 cents)");
+    initUnisonRotary(unisonSpreadSlider_, 75.0, "Analog Unison Stereo Spread (0..100%)");
+    unisonVoicesAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor_.apvts, "openam_unison_voices", unisonVoicesSlider_);
+    unisonDetuneAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor_.apvts, "openam_unison_detune", unisonDetuneSlider_);
+    unisonSpreadAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        processor_.apvts, "openam_unison_spread", unisonSpreadSlider_);
+    unisonVoicesSlider_.onValueChange = [this] { repaint(); };
+    unisonDetuneSlider_.onValueChange = [this] { repaint(); };
+    unisonSpreadSlider_.onValueChange = [this] { repaint(); };
+
     // Bottom-left authentic performance wing + 61-key synthesizer keybed
     pitchWheel_.setTooltip("Pitch Bend Wheel (spring-return to center)");
     modWheel_.setTooltip("Modulation Wheel (MIDI CC 1 / Scene Morph — drag or scroll)");
@@ -273,6 +318,9 @@ An1xPanel::~An1xPanel() {
     fileChooser_.reset();
     masterSlider_.removeMouseListener(&knobHoverListener_);
     for (auto& k : knobs_) k.removeMouseListener(&knobHoverListener_);
+    unisonVoicesSlider_.removeMouseListener(&knobHoverListener_);
+    unisonDetuneSlider_.removeMouseListener(&knobHoverListener_);
+    unisonSpreadSlider_.removeMouseListener(&knobHoverListener_);
     setLookAndFeel(nullptr);
 }
 
@@ -392,11 +440,19 @@ void An1xPanel::resized() {
     editRotary_.setBounds(1096, 106, 218, 100);
     schematicRect_ = { 1096.0f, 214.0f, 218.0f, 122.0f };
 
+    // Analog Unison Ensemble Hardware Strip (aligned directly beneath Display Bezel + Keypad)
+    unisonBoxRect_ = { 562.0f, 346.0f, 520.0f, 42.0f };
+    unisonOnBtn_->setBounds(658, 355, 62, 24);
+    unisonModelBtn_->setBounds(726, 355, 86, 24);
+    unisonVoicesSlider_.setBounds(824, 351, 32, 32);
+    unisonDetuneSlider_.setBounds(908, 351, 32, 32);
+    unisonSpreadSlider_.setBounds(996, 351, 32, 32);
+
     // Bottom Deck: Authentic Left Cheek Bay (Beveled Ribbon + Symmetric Pitch/Mod Wheels) + 61-Key Keyboard
-    ribbon_.setBounds(28, 378, 150, 44);
-    pitchWheel_.setBounds(35, 430, 64, 152);
-    modWheel_.setBounds(107, 430, 64, 152);
-    keyboard_.setBounds(194, 376, kWidth - 220, 214);
+    ribbon_.setBounds(28, 378 + kDeckShiftY, 150, 44);
+    pitchWheel_.setBounds(35, 430 + kDeckShiftY, 64, 152);
+    modWheel_.setBounds(107, 430 + kDeckShiftY, 64, 152);
+    keyboard_.setBounds(194, 376 + kDeckShiftY, kWidth - 220, 214);
 }
 
 std::vector<juce::Rectangle<int>> An1xPanel::getInteractiveChildBounds() const {
@@ -413,6 +469,8 @@ std::vector<juce::Rectangle<int>> An1xPanel::getInteractiveChildBounds() const {
     for (const auto& b : keypadBtns_) push(*b);
     push(*portaBtn_); push(*layerBtn_); push(*storeBtn_); push(*arpSeqBtn_);
     push(editRotary_);
+    push(*unisonOnBtn_); push(*unisonModelBtn_);
+    push(unisonVoicesSlider_); push(unisonDetuneSlider_); push(unisonSpreadSlider_);
     push(ribbon_); push(pitchWheel_); push(modWheel_); push(keyboard_);
     return out;
 }
@@ -471,6 +529,11 @@ void An1xPanel::applySnapshotToControls(float activeKnobNorm) {
     editRotary_.setSelectedIndex(snap_.editRotaryPos, false);
     fxToggleBtn_->setLabel(fxActive_ ? "FX ON" : "FX OFF");
     fxToggleBtn_->setActive(fxActive_);
+
+    static constexpr const char* kModelNames[3] = { "CLASSIC", "ANALOG 60%", "ANALOG FULL" };
+    unisonOnBtn_->setActive(unisonOn_);
+    unisonModelBtn_->setLabel(kModelNames[std::clamp(unisonModel_, 0, 2)]);
+    unisonModelBtn_->setActive(unisonOn_ && unisonModel_ > 0);
 }
 
 void An1xPanel::syncFromProcessor() {
@@ -501,7 +564,35 @@ void An1xPanel::syncFromProcessor() {
     if (!ribbon_.isTouched())
         ribbon_.setState(nextSnap.ribbonX, nextSnap.ribbonZ, nextSnap.ribbonTouched);
 
-    const bool panelChanged = !hasSyncedOnce_ || controlsMoved || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
+    const bool nextUniOn = processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("openam_unison_on")) > 0.5f;
+    const int nextUniModel = std::clamp(int(std::lround(processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("openam_unison_model")))), 0, 2);
+    const int nextUniVoices = std::clamp(int(std::lround(processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("openam_unison_voices")))), 2, 12);
+    const float nextUniDet = std::clamp(processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("openam_unison_detune")), 0.0f, 50.0f);
+    const float nextUniSpr = std::clamp(processor_.midiCc().valueFor(processor_.apvts.getRawParameterValue("openam_unison_spread")), 0.0f, 100.0f);
+    if (!unisonVoicesSlider_.isMouseButtonDown() && std::fabs(float(unisonVoicesSlider_.getValue()) - float(nextUniVoices)) > 0.01f) {
+        unisonVoicesSlider_.setValue(nextUniVoices, juce::dontSendNotification);
+        controlsMoved = true;
+    }
+    if (!unisonDetuneSlider_.isMouseButtonDown() && std::fabs(float(unisonDetuneSlider_.getValue()) - nextUniDet) > 0.05f) {
+        unisonDetuneSlider_.setValue(nextUniDet, juce::dontSendNotification);
+        controlsMoved = true;
+    }
+    if (!unisonSpreadSlider_.isMouseButtonDown() && std::fabs(float(unisonSpreadSlider_.getValue()) - nextUniSpr) > 0.05f) {
+        unisonSpreadSlider_.setValue(nextUniSpr, juce::dontSendNotification);
+        controlsMoved = true;
+    }
+
+    const bool unisonChanged = (nextUniOn != unisonOn_) || (nextUniModel != unisonModel_)
+                               || (nextUniVoices != unisonVoices_)
+                               || (std::fabs(nextUniDet - unisonDetune_) > 0.05f)
+                               || (std::fabs(nextUniSpr - unisonSpread_) > 0.05f);
+    unisonOn_ = nextUniOn;
+    unisonModel_ = nextUniModel;
+    unisonVoices_ = nextUniVoices;
+    unisonDetune_ = nextUniDet;
+    unisonSpread_ = nextUniSpr;
+
+    const bool panelChanged = !hasSyncedOnce_ || controlsMoved || unisonChanged || (nextFx != fxActive_) || snapshotDiffersForPaint(snap_, nextSnap);
     snap_ = nextSnap;
     fxActive_ = nextFx;
     hasSyncedOnce_ = true;
@@ -596,7 +687,7 @@ void An1xPanel::mouseDown(const juce::MouseEvent& e) {
 
 void An1xPanel::openRomChooser() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Select Yamaha AN1x v1.04 OS ROM (.bin or .zip)",
+        "Select AN1x v1.04 OS ROM (.bin or .zip)",
         juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
         "*.bin;*.zip;*.rom;*.syx");
 
@@ -629,13 +720,51 @@ juce::PopupMenu::Options An1xPanel::makePatchBrowserOptions(juce::Component* tar
     return opts;
 }
 
+void An1xPanel::openUnisonModelMenu() {
+    auto* modelParam = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter("openam_unison_model"));
+    auto* bodyParam = processor_.apvts.getParameter("openam_unison_body");
+    auto* vintParam = processor_.apvts.getParameter("openam_unison_vintage");
+    const int curModel = modelParam != nullptr ? modelParam->getIndex() : unisonModel_;
+    const bool bodyOn = bodyParam == nullptr || bodyParam->getValue() > 0.5f;
+    const bool vintOn = vintParam == nullptr || vintParam->getValue() > 0.5f;
+
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&lookAndFeel_);
+    menu.addSectionHeader("ANALOG UNISON CIRCUIT");
+    menu.addItem(1, "Classic (Clean Digital Stack)", true, curModel == 0);
+    menu.addItem(2, "Analog 60% (Warm Ensemble)", true, curModel == 1);
+    menu.addItem(3, "Analog Full (Wide Vintage Drift)", true, curModel == 2);
+    menu.addSeparator();
+    menu.addItem(10, "ZDF Body Center Anchor", curModel > 0, bodyOn);
+    menu.addItem(11, "Per-Card Vintage Drift & Trim", curModel > 0, vintOn);
+
+    juce::Component::SafePointer<An1xPanel> safeThis(this);
+    menu.showMenuAsync(makePatchBrowserOptions(unisonModelBtn_.get()),
+        [safeThis](int res) {
+            if (safeThis == nullptr || safeThis->shuttingDown_ || res == 0) return;
+            if (res >= 1 && res <= 3) {
+                if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(safeThis->processor_.apvts.getParameter("openam_unison_model")))
+                    p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(res - 1)));
+            }
+            if (res == 10) {
+                if (auto* p = safeThis->processor_.apvts.getParameter("openam_unison_body"))
+                    p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
+            }
+            if (res == 11) {
+                if (auto* p = safeThis->processor_.apvts.getParameter("openam_unison_vintage"))
+                    p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
+            }
+            safeThis->syncFromProcessor();
+        });
+}
+
 void An1xPanel::openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor) {
     const auto names = processor_.getAllVoiceNames();
     const int current = processor_.getCurrentProgram();
 
     juce::PopupMenu root;
     root.setLookAndFeel(&lookAndFeel_);
-    root.addSectionHeader("Yamaha AN1x - 128 Voices (Live SRAM)");
+    root.addSectionHeader("AN1x - 128 Voices (Live SRAM)");
     for (int bank = 0; bank < 8; ++bank) {
         juce::PopupMenu sub;
         const int start = bank * 16;
@@ -815,13 +944,13 @@ void An1xPanel::drawTopStudioBar(juce::Graphics& g) const {
 }
 
 // -----------------------------------------------------------------------------
-// Molded Matte-Blue 1997 Yamaha AN1x Chassis
+// Molded Matte-Blue 1997 AN1x Chassis
 // -----------------------------------------------------------------------------
 
 void An1xPanel::drawMoldedBlueChassis(juce::Graphics& g) const {
     const auto body = juce::Rectangle<float>(0.0f, 38.0f, float(kWidth), float(kHeight - 38));
 
-    // Signature matte metallic slate-indigo Yamaha AN1x enclosure
+    // Signature matte metallic slate-indigo AN1x enclosure
     juce::ColourGradient baseGrad(juce::Colour(Palette::kChassisHi), float(kWidth) * 0.45f, 52.0f,
                                   juce::Colour(Palette::kChassisDeep), float(kWidth) * 0.50f, float(kHeight), false);
     baseGrad.addColour(0.35, juce::Colour(Palette::kChassisMid));
@@ -868,51 +997,55 @@ void An1xPanel::drawMoldedBlueChassis(juce::Graphics& g) const {
 
     // Sculpted horizontal brow seam separating upper panel from keybed & left wheel bay
     {
+        const float seamY = 364.0f + float(kDeckShiftY);
+        const float ledgeTopY = 354.0f + float(kDeckShiftY);
+        const float ledgeBotY = 374.0f + float(kDeckShiftY);
         g.setColour(juce::Colours::black.withAlpha(0.34f));
-        g.drawHorizontalLine(364, 22.0f, 1004.0f);
+        g.drawHorizontalLine(int(seamY), 22.0f, 1004.0f);
         g.setColour(juce::Colours::white.withAlpha(0.12f));
-        g.drawHorizontalLine(365, 22.0f, 1004.0f);
+        g.drawHorizontalLine(int(seamY) + 1, 22.0f, 1004.0f);
 
-        // Authentic Yamaha AN1x raised angled chamfer ledge over the upper right keyboard octave
+        // Authentic AN1x raised angled chamfer ledge over the upper right keyboard octave
         juce::Path ledge;
-        ledge.startNewSubPath(1002.0f, 366.0f);
-        ledge.lineTo(1018.0f, 354.0f);
-        ledge.lineTo(float(kWidth - 22), 354.0f);
-        ledge.lineTo(float(kWidth - 22), 374.0f);
-        ledge.lineTo(1002.0f, 374.0f);
+        ledge.startNewSubPath(1002.0f, seamY + 2.0f);
+        ledge.lineTo(1018.0f, ledgeTopY);
+        ledge.lineTo(float(kWidth - 22), ledgeTopY);
+        ledge.lineTo(float(kWidth - 22), ledgeBotY);
+        ledge.lineTo(1002.0f, ledgeBotY);
         ledge.closeSubPath();
 
-        juce::ColourGradient ledgeGrad(juce::Colour(0xFF3E5E93), 0.0f, 354.0f,
-                                       juce::Colour(0xFF1A2D4E), 0.0f, 374.0f, false);
+        juce::ColourGradient ledgeGrad(juce::Colour(0xFF3E5E93), 0.0f, ledgeTopY,
+                                       juce::Colour(0xFF1A2D4E), 0.0f, ledgeBotY, false);
         g.setGradientFill(ledgeGrad);
         g.fillPath(ledge);
         g.setColour(juce::Colours::white.withAlpha(0.22f));
-        g.drawLine(1018.0f, 355.0f, float(kWidth - 22), 355.0f, 1.1f);
-        g.drawLine(1003.0f, 366.0f, 1018.0f, 355.0f, 1.1f);
+        g.drawLine(1018.0f, ledgeTopY + 1.0f, float(kWidth - 22), ledgeTopY + 1.0f, 1.1f);
+        g.drawLine(1003.0f, seamY + 2.0f, 1018.0f, ledgeTopY + 1.0f, 1.1f);
     }
 
     // Subtle molded chamfer line dividing bottom-left wheel bay from keybed recess
     g.setColour(juce::Colours::black.withAlpha(0.45f));
-    g.drawVerticalLine(188, 368.0f, 594.0f);
+    g.drawVerticalLine(188, 368.0f + float(kDeckShiftY), 594.0f + float(kDeckShiftY));
     g.setColour(juce::Colours::white.withAlpha(0.10f));
-    g.drawVerticalLine(189, 368.0f, 594.0f);
+    g.drawVerticalLine(189, 368.0f + float(kDeckShiftY), 594.0f + float(kDeckShiftY));
 
     // Recessed black keybed surround framing the 61-key keyboard
-    const auto keyWell = juce::Rectangle<float>(190.0f, 370.0f, float(kWidth - 212), 222.0f);
+    const auto keyWell = juce::Rectangle<float>(190.0f, 370.0f + float(kDeckShiftY), float(kWidth - 212), 222.0f);
     g.setColour(juce::Colour(0xFF06090F));
     g.fillRoundedRectangle(keyWell, 3.0f);
     // Faint dark felt strip directly behind rear key edge
     g.setColour(juce::Colour(0xFF381016));
-    g.fillRect(194.0f, 373.0f, float(kWidth - 220), 3.0f);
+    g.fillRect(194.0f, 373.0f + float(kDeckShiftY), float(kWidth - 220), 3.0f);
 
-    // Molded matte-blue front chassis rail along bottom edge under keys & wheels (y = 590..610)
+    // Molded matte-blue front chassis rail along bottom edge under keys & wheels
     {
-        juce::ColourGradient botRail(juce::Colour(0xFF2D4875), 0.0f, 590.0f,
+        const float railY = 590.0f + float(kDeckShiftY);
+        juce::ColourGradient botRail(juce::Colour(0xFF2D4875), 0.0f, railY,
                                      juce::Colour(0xFF14223C), 0.0f, float(kHeight), false);
         g.setGradientFill(botRail);
-        g.fillRect(18.0f, 590.0f, float(kWidth - 36), 20.0f);
+        g.fillRect(18.0f, railY, float(kWidth - 36), 20.0f);
         g.setColour(juce::Colours::white.withAlpha(0.16f));
-        g.drawHorizontalLine(591, 22.0f, float(kWidth - 22));
+        g.drawHorizontalLine(int(railY) + 1, 22.0f, float(kWidth - 22));
         g.setColour(juce::Colours::black.withAlpha(0.55f));
         g.drawHorizontalLine(kHeight - 1, 0.0f, float(kWidth));
     }
@@ -952,7 +1085,7 @@ void An1xPanel::drawKnobCard(juce::Graphics& g, int idx, juce::Rectangle<float> 
     g.setColour(juce::Colour(Palette::kBandBlue));
     g.fillRect(b1);
 
-    // Band 2: Iconic 1997 Yamaha seafoam-teal VCF | MIX/VCF
+    // Band 2: Iconic 1997 seafoam-teal VCF | MIX/VCF
     g.setColour(juce::Colour(Palette::kBandTeal));
     g.fillRect(b2);
 
@@ -1158,17 +1291,17 @@ void An1xPanel::drawDisplayBezel(juce::Graphics& g) const {
 }
 
 // -----------------------------------------------------------------------------
-// Zone C: YAMAHA Wordmark, Program Change Keypad & 2x2 Performance Legends
+// Zone C: OPENAM Wordmark, Program Change Keypad & 2x2 Performance Legends
 // -----------------------------------------------------------------------------
 
 void An1xPanel::drawKeypadAndPerfLegends(juce::Graphics& g) const {
-    // Crisp bold wide geometric YAMAHA wordmark above Program Change keypad
+    // Crisp bold wide geometric OPENAM wordmark above Program Change keypad
     {
         g.saveState();
         g.addTransform(juce::AffineTransform::scale(1.12f, 1.0f, 1004.0f, 64.0f));
         g.setColour(juce::Colour(Palette::kSilkWhite));
         g.setFont(fontSemiCondensed(22.5f).withExtraKerningFactor(0.06f));
-        g.drawText("YAMAHA", 924, 51, 160, 26, juce::Justification::centred);
+        g.drawText("OPENAM", 924, 51, 160, 26, juce::Justification::centred);
         g.restoreState();
     }
 
@@ -1321,7 +1454,7 @@ void An1xPanel::drawAn1xGoldEmblem(juce::Graphics& g) const {
 }
 
 void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const {
-    // Interactive Yamaha AN1x schematic diagram (click stages to jump Knob Parameter Group / toggle FX)
+    // Interactive AN1x schematic diagram (click stages to jump Knob Parameter Group / toggle FX)
     const bool litCtrl = (activeGroup == 0 || activeGroup == 7);
     const bool litVco  = (activeGroup == 1 || activeGroup == 2 || activeGroup == 3);
     const bool litVcf  = (activeGroup == 4 || activeGroup == 5);
@@ -1407,7 +1540,7 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
         const juce::Rectangle<float> fc(vcfBox.getX() + 29.0f, vcfBox.getY() + 15.0f, 22.0f, 24.0f);
         g.setColour(subFill);
         g.fillRoundedRectangle(fc, 1.5f);
-        // Classic Yamaha LPF curve silhouette cleanly clear of the VCF header text
+        // Classic LPF curve silhouette cleanly clear of the VCF header text
         juce::Path lpf;
         lpf.startNewSubPath(fc.getX() + 3.0f, fc.getBottom() - 3.0f);
         lpf.lineTo(fc.getX() + 3.0f, fc.getY() + 12.5f);
@@ -1471,6 +1604,63 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
     g.drawLine(fbReturnX + 2.2f, boxY + boxH + 2.8f, fbReturnX, boxY + boxH, 1.05f);
     g.setFont(fontCondensed(7.8f));
     g.drawText("FEEDBACK", int(vcfBox.getX() + 18.0f), int(fbY + 1.0f), 84, 10, juce::Justification::centred);
+}
+
+void An1xPanel::drawAnalogUnisonModule(juce::Graphics& g) const {
+    // Left companion architecture legend plaque matching Left Inlay horizontal span (28..553)
+    const auto leftPlaque = juce::Rectangle<float>(28.0f, 352.0f, 525.0f, 30.0f);
+    g.setColour(juce::Colour(0xFF1A2B4A).withAlpha(0.72f));
+    g.fillRoundedRectangle(leftPlaque, 3.5f);
+    g.setColour(juce::Colour(Palette::kInlayBorder).withAlpha(0.85f));
+    g.drawRoundedRectangle(leftPlaque, 3.5f, 0.9f);
+    g.setColour(juce::Colour(Palette::kLogoGoldHi).withAlpha(0.88f));
+    g.setFont(fontCondensed(9.0f));
+    g.drawText("DUAL YSS236 VOP3", 40, 352, 92, 30, juce::Justification::centredLeft);
+    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.82f));
+    g.setFont(fontCondensed(8.6f));
+    g.drawText("10-VOICE VIRTUAL ANALOG  |  SCENE MORPH  |  4-TRACK FREE EG  |  YSS233 MDSP",
+               138, 352, 404, 30, juce::Justification::centredRight);
+
+    // Recessed matte-black Analog Unison Ensemble bezel aligned with Display Bezel + Keypad (562..1082)
+    const auto box = unisonBoxRect_;
+    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.fillRoundedRectangle(box.expanded(1.2f), 5.0f);
+    juce::ColourGradient bg(juce::Colour(0xFF141820), box.getX(), box.getY(),
+                            juce::Colour(0xFF0A0D12), box.getX(), box.getBottom(), false);
+    g.setGradientFill(bg);
+    g.fillRoundedRectangle(box, 4.5f);
+    g.setColour(unisonOn_ ? juce::Colour(Palette::kBandTeal).withAlpha(0.70f)
+                          : juce::Colour(Palette::kBezelRim));
+    g.drawRoundedRectangle(box, 4.5f, 1.0f);
+
+    drawRoundLed(g, box.getX() + 14.0f, box.getCentreY(), 3.2f,
+                 juce::Colour(Palette::kLedTeal), unisonOn_, 0.95f);
+
+    g.setColour(juce::Colour(Palette::kLogoGoldHi));
+    g.setFont(fontCondensed(9.4f));
+    g.drawText("ANALOG", int(box.getX() + 24.0f), int(box.getY() + 7.0f), 68, 12, juce::Justification::centredLeft);
+    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.94f));
+    g.setFont(fontSemiCondensed(10.6f));
+    g.drawText("UNISON", int(box.getX() + 24.0f), int(box.getY() + 19.0f), 68, 14, juce::Justification::centredLeft);
+
+    auto drawKnobReadout = [&](const juce::Slider& s, const char* title, const juce::String& valTxt, float rx, float rw) {
+        const auto kb = s.getBounds().toFloat();
+        g.setColour(juce::Colours::black.withAlpha(0.32f));
+        g.fillEllipse(kb.reduced(1.5f));
+        g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.86f));
+        g.setFont(fontCondensed(8.2f));
+        g.drawText(title, int(rx), int(box.getY() + 8.0f), int(rw), 11, juce::Justification::centredLeft);
+        g.setColour(unisonOn_ ? juce::Colour(Palette::kLedTeal) : juce::Colour(Palette::kSilkWhite).withAlpha(0.88f));
+        g.setFont(fontSemiCondensed(10.2f));
+        g.drawText(valTxt, int(rx), int(box.getY() + 20.0f), int(rw), 13, juce::Justification::centredLeft);
+    };
+
+    const int voicesVal = std::clamp(int(std::lround(unisonVoicesSlider_.getValue())), 2, 12);
+    const float detVal = float(unisonDetuneSlider_.getValue());
+    const int sprVal = int(std::lround(unisonSpreadSlider_.getValue()));
+    drawKnobReadout(unisonVoicesSlider_, "VOICES", juce::String(voicesVal) + "V", 859.0f, 44.0f);
+    drawKnobReadout(unisonDetuneSlider_, "DETUNE", juce::String(detVal, 1) + "ct", 943.0f, 50.0f);
+    drawKnobReadout(unisonSpreadSlider_, "SPREAD", juce::String(sprVal) + "%", 1031.0f, 46.0f);
 }
 
 void An1xPanel::rebuildStaticBackdropIfNeeded(float scale) {
@@ -1539,11 +1729,15 @@ void An1xPanel::paint(juce::Graphics& g) {
     drawLeftInlayAndKnobs(g, activeGroup);
     drawMdspStrip(g, mdspStripRect_);
     drawSignalSchematic(g, schematicRect_, activeGroup);
+    drawAnalogUnisonModule(g);
 }
 
 void An1xPanel::setScrollWheelEnabled(bool enabled) {
     masterSlider_.setScrollWheelEnabled(enabled);
     for (auto& k : knobs_) k.setScrollWheelEnabled(enabled);
+    unisonVoicesSlider_.setScrollWheelEnabled(enabled);
+    unisonDetuneSlider_.setScrollWheelEnabled(enabled);
+    unisonSpreadSlider_.setScrollWheelEnabled(enabled);
     editRotary_.setScrollWheelEnabled(enabled);
     modWheel_.setScrollWheelEnabled(enabled);
 }
@@ -1573,6 +1767,29 @@ void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
             return;
         }
     }
+    if (comp == &unisonVoicesSlider_) {
+        const juce::String id("openam_unison_voices");
+        onHoverInfo("Unison Voices", juce::String(juce::roundToInt(unisonVoicesSlider_.getValue())) + " Voices",
+                    processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
+                    processor_.midiCc().isLearning(id),
+                    "Stacked Analog Unison voice cards (2..12, right-click for Lock/CC)");
+        return;
+    }
+    if (comp == &unisonDetuneSlider_) {
+        const juce::String id("openam_unison_detune");
+        onHoverInfo("Unison Detune", juce::String(unisonDetuneSlider_.getValue(), 1) + " ct",
+                    processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
+                    processor_.midiCc().isLearning(id),
+                    "Analog Unison pitch spread in cents (0..50 ct, right-click for Lock/CC)");
+        return;
+    }
+    if (comp == &unisonSpreadSlider_) {
+        const juce::String id("openam_unison_spread");
+        onHoverInfo("Unison Spread", juce::String(juce::roundToInt(unisonSpreadSlider_.getValue())) + "%",
+                    processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
+                    processor_.midiCc().isLearning(id),
+                    "Equal-power stereo width with ZDF low-band center anchor (right-click for Lock/CC)");
+    }
 }
 
 void An1xPanel::openSliderContextMenu(juce::Component* comp) {
@@ -1586,6 +1803,9 @@ void An1xPanel::openSliderContextMenu(juce::Component* comp) {
             return;
         }
     }
+    if (comp == &unisonVoicesSlider_) { processor_.midiCc().showMenu("openam_unison_voices", unisonVoicesSlider_); return; }
+    if (comp == &unisonDetuneSlider_) { processor_.midiCc().showMenu("openam_unison_detune", unisonDetuneSlider_); return; }
+    if (comp == &unisonSpreadSlider_) { processor_.midiCc().showMenu("openam_unison_spread", unisonSpreadSlider_); }
 }
 
 } // namespace an1xui
@@ -1646,7 +1866,7 @@ public:
 
         g.setColour(juce::Colours::white);
         g.setFont(juce::FontOptions(14.5f, juce::Font::bold));
-        g.drawText("YAMAHA AN1x — FREE EG / CONTROL MATRIX / 16-STEP SEQ / AN LINK",
+        g.drawText("OPENAM AN1x - FREE EG / CONTROL MATRIX / 16-STEP SEQ / AN LINK",
                    14, 10, 560, 24, juce::Justification::centredLeft);
 
         // 1. 4-Track Free EG Interactive Curve Canvas (drag to draw straight into AN1x SRAM!)
@@ -1656,7 +1876,7 @@ public:
         g.drawRoundedRectangle(fegRect_, 5.0f, 1.0f);
         g.setColour(juce::Colour(0xFF8AA8C4u));
         g.setFont(juce::FontOptions(11.0f));
-        g.drawText("4-TRACK FREE EG (Drag curve — Track " + juce::String(activeTrack_ + 1) + ")",
+        g.drawText("4-TRACK FREE EG (Drag curve - Track " + juce::String(activeTrack_ + 1) + ")",
                    fegRect_.reduced(8.0f, 4.0f), juce::Justification::topLeft);
 
         static constexpr uint32_t kTrackCols[4] = { 0xFF39C5BBu, 0xFFF2B441u, 0xFFE6534Bu, 0xFF63A8FFu };
@@ -1808,7 +2028,7 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
       processor_(proc),
       panel_(proc) {
     setTitle("OpenAM-AN1x");
-    setDescription("Hardware-Level Yamaha AN1x Virtual Analog Synthesizer Emulator");
+    setDescription("Hardware-Level AN1x Virtual Analog Synthesizer Emulator");
 
     addAndMakeVisible(panel_);
     addAndMakeVisible(hoverBar_);
@@ -1929,7 +2149,7 @@ void OpenAN1xEditor::paintOverChildren(juce::Graphics& g) {
     g.drawRoundedRectangle(pill, 8.0f, 1.5f);
     g.setColour(juce::Colours::white);
     g.setFont(an1xui::fontSemiCondensed(16.0f));
-    g.drawFittedText("DROP YAMAHA AN1x ROM (.BIN / .ZIP), .SYX, OR .AN1",
+    g.drawFittedText("DROP AN1x ROM (.BIN / .ZIP), .SYX, OR .AN1",
                      pill.reduced(14.0f, 8.0f).toNearestInt(), juce::Justification::centred, 1);
 }
 
@@ -2050,7 +2270,7 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
         cb.onPastePatch = [this]() { processor_.pastePatchFromClipboard(); syncFromProcessor(); };
         cb.onImportFiles = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>(
-                "Import Yamaha AN1x .an1 / .syx / Patch Pack", juce::File(), "*.an1;*.syx;*.an1xpatch;*.zip");
+                "Import AN1x .an1 / .syx / Patch Pack", juce::File(), "*.an1;*.syx;*.an1xpatch;*.zip");
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                       | juce::FileBrowserComponent::canSelectMultipleItems,
                 [this](const juce::FileChooser& fc) {
@@ -2114,7 +2334,7 @@ void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
 
         auto hwInfo = processor_.buildHardwareRomInfo();
         hwInfo.onBrowseRom = [this]() {
-            fileChooser_ = std::make_unique<juce::FileChooser>("Select Yamaha AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
+            fileChooser_ = std::make_unique<juce::FileChooser>("Select AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [this](const juce::FileChooser& fc) {
                     const auto f = fc.getResult();

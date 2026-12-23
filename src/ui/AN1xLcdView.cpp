@@ -134,7 +134,7 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
 
     const auto screen = frame.reduced(3.0f, 3.0f);
 
-    // Authentic warm backlit sage-green Yamaha AN1x glass
+    // Authentic warm backlit sage-green AN1x glass
     const juce::Colour ctrCol  = juce::Colour(state_.romLoaded ? Palette::kLcdCtr : Palette::kLcdStandbyCtr);
     const juce::Colour edgeCol = juce::Colour(state_.romLoaded ? Palette::kLcdEdge : Palette::kLcdStandbyEdge);
     juce::ColourGradient backlight(ctrCol, screen.getCentreX(), screen.getCentreY(),
@@ -226,7 +226,7 @@ void AN1xLcdView::drawLcdGlass(juce::Graphics& g, juce::Rectangle<float> frame) 
         g.drawFittedText(state_.toast, botArea.toNearestInt(), juce::Justification::centredLeft, 1);
     }
     if (state_.toast.isEmpty()) {
-        // Authentic Yamaha AN1x 11-segment Knob Data Graph
+        // Authentic AN1x 11-segment Knob Data Graph
         g.setColour(juce::Colour(Palette::kLcdInk).withAlpha(state_.romLoaded ? 0.80f : 0.42f));
         g.setFont(fontCondensed(8.8f));
         g.drawText("DATA", int(botArea.getX()), int(botArea.getY()), 28, int(botArea.getHeight()),

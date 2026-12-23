@@ -1,4 +1,4 @@
-# OpenAM-AN1x: Hardware-Level Yamaha AN1x Synthesizer Emulator (VST3 / AU / LV2 / Standalone)
+# OpenAM-AN1x: Hardware-Level AN1x Synthesizer Emulator (VST3 / AU / LV2 / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)

@@ -25,7 +25,7 @@ void copyStr(char (&dst)[N], const char* src) noexcept {
     dst[n] = '\0';
 }
 
-uint8_t yamahaChecksum(const uint8_t* data, size_t len) noexcept {
+uint8_t an1xBulkChecksum(const uint8_t* data, size_t len) noexcept {
     uint32_t sum = 0;
     for (size_t i = 0; i < len; ++i) sum += data[i];
     return static_cast<uint8_t>((128u - (sum & 0x7Fu)) & 0x7Fu);
@@ -75,7 +75,7 @@ bool decodeUserVoiceFrame(const uint8_t* frame, std::array<uint8_t, kAn1xSramVoi
     if (frame[1] != 0x43u || (frame[2] & 0xF0u) != 0x00u || frame[3] != 0x5Cu) return false;
     if (frame[4] != 0x0Fu || frame[5] != 0x16u || frame[6] != 0x11u || frame[7] > 0x7Fu || frame[8] != 0x00u) return false;
     // AN1x v1.04 bulk checksum includes byte-count bytes frame[4..5].
-    if (frame[kAn1xWireFrameLen - 2u] != yamahaChecksum(frame + 4, kAn1xWireFrameLen - 6u)) return false;
+    if (frame[kAn1xWireFrameLen - 2u] != an1xBulkChecksum(frame + 4, kAn1xWireFrameLen - 6u)) return false;
 
     const uint8_t* d = frame + kAn1xWireDataOffset;
     std::memcpy(out.data(), d, kAn1xCommonLen);
@@ -202,6 +202,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAN1xProcessor::createPar
             juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
     }
     layout.add(std::move(matrix));
+
+    auto unison = std::make_unique<juce::AudioProcessorParameterGroup>("unison", "Analog Unison", "|");
+    unison->addChild(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ "openam_unison_on", 1 }, "Analog Unison", false));
+    unison->addChild(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{ "openam_unison_model", 1 }, "Unison Model",
+        juce::StringArray{ "Classic", "Analog 60%", "Analog Full" }, 1));
+    unison->addChild(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{ "openam_unison_voices", 1 }, "Unison Voices", 2, 12, 4));
+    unison->addChild(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{ "openam_unison_detune", 1 }, "Unison Detune",
+        juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 14.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
+            [](float v, int) { return juce::String(v, 1) + " ct"; })));
+    unison->addChild(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{ "openam_unison_spread", 1 }, "Unison Spread",
+        juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 75.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
+            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+    unison->addChild(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ "openam_unison_body", 1 }, "Unison Body Anchor", true));
+    unison->addChild(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{ "openam_unison_vintage", 1 }, "Unison Vintage Drift", true));
+    layout.add(std::move(unison));
     return layout;
 }
 
@@ -217,6 +241,13 @@ OpenAN1xProcessor::OpenAN1xProcessor()
     ccModWheel_ = midiCc_.findEntry("mod_wheel");
     ccRibbonX_ = midiCc_.findEntry("ribbon_x");
     ccRibbonZ_ = midiCc_.findEntry("ribbon_z");
+    ccUnisonOn_ = midiCc_.findEntry("openam_unison_on");
+    ccUnisonModel_ = midiCc_.findEntry("openam_unison_model");
+    ccUnisonVoices_ = midiCc_.findEntry("openam_unison_voices");
+    ccUnisonDetune_ = midiCc_.findEntry("openam_unison_detune");
+    ccUnisonSpread_ = midiCc_.findEntry("openam_unison_spread");
+    ccUnisonBody_ = midiCc_.findEntry("openam_unison_body");
+    ccUnisonVintage_ = midiCc_.findEntry("openam_unison_vintage");
     for (int i = 0; i < 8; ++i) {
         knobRawPtrs_[static_cast<size_t>(i)] = apvts.getRawParameterValue(kKnobIds[i]);
         ccKnobs_[static_cast<size_t>(i)] = midiCc_.findEntry(kKnobIds[i]);
@@ -265,6 +296,13 @@ void OpenAN1xProcessor::timerCallback() {
     };
     mixF(MidiCcMapping::valueForEntry(ccMasterGain_));
     mixF(MidiCcMapping::valueForEntry(ccFxEnabled_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonOn_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonModel_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonVoices_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonDetune_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonSpread_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonBody_));
+    mixF(MidiCcMapping::valueForEntry(ccUnisonVintage_));
     for (int i = 0; i < 8; ++i)
         mixF(MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]));
     const auto snap = getUiSnapshot();
@@ -299,6 +337,7 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         if (boardExp_) boardExp_->setHostSampleRate(sampleRate_);
         expBufL_.assign(static_cast<size_t>(std::max(512, samplesPerBlock)), 0.0f);
         expBufR_.assign(static_cast<size_t>(std::max(512, samplesPerBlock)), 0.0f);
+        analogUnison_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
         safetyLimiter_.setMode(mode);
@@ -309,6 +348,12 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         deferredMidi_.ensureSize(4096);
     }
     setLatencySamples(latency);
+}
+
+void OpenAN1xProcessor::releaseResources() {
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    analogUnison_.reset();
+    safetyLimiter_.reset();
 }
 
 void OpenAN1xProcessor::releaseTrackedNotesLocked(int channelFilter) {
@@ -362,6 +407,7 @@ void OpenAN1xProcessor::reset() {
     board_.getMdspMutable().clearAudioState();
     if (boardExp_) boardExp_->getMdspMutable().clearAudioState();
     midiOutFramer_.reset();
+    analogUnison_.reset();
     safetyLimiter_.reset();
 }
 
@@ -450,6 +496,7 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                         boardExp_->sendMidiMessage(aso, 3);
                     }
                 }
+                analogUnison_.reset();
                 safetyLimiter_.reset();
                 setToastLocked("All Notes Off");
                 break;
@@ -608,7 +655,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 releaseTrackedNotesLocked(static_cast<int>(raw[0] & 0x0Fu));
                 board_.sendMidiMessage(raw, static_cast<size_t>(sz));
                 if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
-                if (cc == 120) safetyLimiter_.reset();
+                if (cc == 120) {
+                    analogUnison_.reset();
+                    safetyLimiter_.reset();
+                }
                 return;
             }
             if (cc == 121) {
@@ -706,6 +756,16 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     }
     if (cursor < numSamples)
         renderChunk(cursor, numSamples - cursor);
+
+    suite::AnalogUnisonEnsemble::Params uniP;
+    uniP.enabled = MidiCcMapping::valueForEntry(ccUnisonOn_) > 0.5f;
+    uniP.model = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccUnisonModel_))), 0, 2);
+    uniP.voices = std::clamp(static_cast<int>(std::lround(MidiCcMapping::valueForEntry(ccUnisonVoices_))), 2, 12);
+    uniP.detuneCents = std::clamp(MidiCcMapping::valueForEntry(ccUnisonDetune_), 0.0f, 50.0f);
+    uniP.spread = std::clamp(MidiCcMapping::valueForEntry(ccUnisonSpread_) * 0.01f, 0.0f, 1.0f);
+    uniP.body = MidiCcMapping::valueForEntry(ccUnisonBody_) > 0.5f ? 1.0f : 0.0f;
+    uniP.vintage = MidiCcMapping::valueForEntry(ccUnisonVintage_) > 0.5f ? 1.0f : 0.0f;
+    analogUnison_.process(outL, outR, numSamples, uniP);
 
     // Master Volume + Safety Limiter
     safetyLimiter_.setMasterVolumeDb(rt.masterVolumeDb);
@@ -1016,7 +1076,7 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
     juce::String entryName;
     if (!tryLoadRomBytesFromFile(file, bytes, entryName)) {
         std::lock_guard<std::mutex> lock(boardMutex_);
-        setToastLocked("Invalid ROM: need 1 MB Yamaha AN1x .bin or .zip");
+        setToastLocked("Invalid ROM: need 1 MB AN1x .bin or .zip");
         refreshSnapshotLocked();
         return false;
     }
@@ -1113,7 +1173,7 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
     const auto* data = static_cast<const uint8_t*>(mb.getData());
     const size_t n = mb.getSize();
 
-    // 1. Check for embedded Yamaha AN1x SysEx blocks (F0 43 .. 5C .. F7) inside An1xEdit .an1 files
+    // 1. Check for embedded AN1x SysEx blocks (F0 43 .. 5C .. F7) inside An1xEdit .an1 files
     std::vector<std::pair<size_t, size_t>> syxRanges;
     for (size_t i = 0; i + 6 < n; ++i) {
         if (data[i] == 0xF0 && data[i + 1] == 0x43 && (data[i + 3] == 0x5C || data[i + 2] == 0x00)) {
@@ -1166,7 +1226,7 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
 bool OpenAN1xProcessor::exportCurrentVoiceSysex(const juce::File& file) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     const auto eb = board_.captureEditBuffer();
-    // Yamaha AN1x Single Voice Bulk Dump packet (F0 43 00 5C <lenHi> <lenLo> 10 10 00 <payload...> <chk> F7)
+    // AN1x Single Voice Bulk Dump packet (F0 43 00 5C <lenHi> <lenLo> 10 10 00 <payload...> <chk> F7)
     std::vector<uint8_t> payload;
     payload.reserve(0x0496u);
     payload.insert(payload.end(), eb.begin(), eb.begin() + 0x0368u);
@@ -1181,7 +1241,7 @@ bool OpenAN1xProcessor::exportCurrentVoiceSysex(const juce::File& file) {
     std::vector<uint8_t> syx;
     syx.reserve(payload.size() + 12);
     syx.push_back(0xF0);
-    syx.push_back(0x43); // Yamaha
+    syx.push_back(0x43); // SysEx manufacturer ID
     syx.push_back(0x00); // Device 1
     syx.push_back(0x5C); // AN1x Model ID
     const uint16_t byteCount = static_cast<uint16_t>(payload.size());
@@ -1192,7 +1252,7 @@ bool OpenAN1xProcessor::exportCurrentVoiceSysex(const juce::File& file) {
     syx.push_back(0x10); // Mid
     syx.push_back(0x00); // Lo
     syx.insert(syx.end(), payload.begin(), payload.end());
-    syx.push_back(yamahaChecksum(syx.data() + chkStart, syx.size() - chkStart));
+    syx.push_back(an1xBulkChecksum(syx.data() + chkStart, syx.size() - chkStart));
     syx.push_back(0xF7);
 
     if (hwMidiLinkOut_) hwMidiLinkOut_->sendMessageNow(juce::MidiMessage(syx.data(), static_cast<int>(syx.size())));
@@ -1230,7 +1290,7 @@ suite::HardwareRomInfo OpenAN1xProcessor::buildHardwareRomInfo() const {
     std::lock_guard<std::mutex> lock(boardMutex_);
     suite::HardwareRomInfo info;
     info.isHardwareEmulator = true;
-    info.expectedFiles = "Yamaha AN1x OS v1.04 1 MB EPROM (.bin or .zip)";
+    info.expectedFiles = "AN1x OS v1.04 1 MB EPROM (.bin or .zip)";
     info.loadedPath = loadedRomPath_;
     info.sha256 = juce::String(loadedRomSha256_);
     info.crc32Hex = board_.isRomLoaded() ? juce::String::formatted("0x%08X", loadedRomCrc32_) : "";
@@ -1438,7 +1498,7 @@ void OpenAN1xProcessor::triggerDiagnosticMode() {
     if (!board_.isRomLoaded()) return;
     board_.bootDiagnosticMode();
     editRotaryPos_ = 0;
-    setToastLocked("Yamaha AN1x Diagnostic Test Mode (0 + - + +)");
+    setToastLocked("AN1x Diagnostic Test Mode (0 + - + +)");
     refreshSnapshotLocked();
 }
 
@@ -1835,7 +1895,9 @@ void OpenAN1xProcessor::mutateCurrentPatch(float amount) {
     suite::PatchBankManager::mutateApvtsParameters(
         apvts, std::clamp(amount, 0.05f, 1.0f),
         [this](const juce::String& id) { return midiCc_.isLocked(id); },
-        [](const juce::String& id) { return id == "master_volume" || id == "fx_enabled"; },
+        [](const juce::String& id) {
+            return id == "master_volume" || id == "fx_enabled" || id.startsWith("openam_unison_");
+        },
         static_cast<uint32_t>(juce::Time::getMillisecondCounter()));
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
