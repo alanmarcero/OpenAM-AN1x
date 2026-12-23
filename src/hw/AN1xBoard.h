@@ -14,12 +14,12 @@
 
 namespace openan1x {
 
-// Complete Yamaha AN1x DM-Board & Panel Hardware Emulator:
+// Complete AN1x DM-Board & Panel Hardware Emulator:
 //   - Hitachi HD6413002 (H8/3002) @ 16.000 MHz
 //   - 1 MB OS & Preset ROM (0x000000..0x0FFFFF)
 //   - 256 KB Battery-Backed SRAM (0x200000..0x23FFFF)
-//   - Dual Yamaha YSS236-F ("VOP3") Synthesis DSPs (0x440000 & 0x480000) @ 48 kHz
-//   - Yamaha YSS233-F ("MDSP") Stereo Multi-Effects DSP (0x400000) @ 48 kHz
+//   - Dual YSS236-F ("VOP3") Synthesis DSPs (0x440000 & 0x480000) @ 48 kHz
+//   - YSS233-F ("MDSP") Stereo Multi-Effects DSP (0x400000) @ 48 kHz
 //   - Bit-banged HD44780 Custom 15-Char + Icon LCD
 //   - 8x8 Front-Panel Switch Matrix (0x680000), LED Matrix (0x23C945), 16-ch 10-bit ADC
 class AN1xBoard : public H8Bus {
@@ -28,7 +28,7 @@ public:
     static constexpr size_t kSramSize    = 256 * 1024;  // 256 KiB
     static constexpr size_t kFactoryVoicesRomOffset = 0x06CDA0u;
     static constexpr size_t kVoiceSramSize          = 0x0496u;
-    // Yamaha AN1x master DSP crystal = 22.5792 MHz / 512 steps = 44,100 Hz
+    // AN1x master DSP crystal = 22.5792 MHz / 512 steps = 44,100 Hz
     static constexpr double kInternalSr  = 44100.0;
     static constexpr double kCpuPerSamp  = H83002::kClockHz / kInternalSr; // 362.8118...
 
@@ -117,7 +117,7 @@ public:
     void setRotaryPosition(int pos0to5);
     int  getRotaryPosition() const;
     void clearAllSwitches();
-    // Cold boot into the built-in Yamaha AN1x Factory Diagnostic Test Mode (holds Ten0 + PgDec + PgInc)
+    // Cold boot into the built-in AN1x Factory Diagnostic Test Mode (holds Ten0 + PgDec + PgInc)
     void bootDiagnosticMode();
 
     // 16-channel 10-bit A/D inputs (knobs, wheels, ribbon X/Z, pedals, battery)

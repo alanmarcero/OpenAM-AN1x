@@ -1,6 +1,6 @@
 # OpenAN1x Hardware Architecture & Reverse-Engineering Notes
 
-This document summarizes the Yamaha AN1x DM-board hardware architecture emulated by OpenAN1x, verified directly against the Yamaha AN1x v1.04 OS ROM.
+This document summarizes the AN1x DM-board hardware architecture emulated by OpenAN1x, verified directly against the AN1x v1.04 OS ROM.
 
 ## 1. H8/3002 (`HD6413002`, 16.000 MHz) Memory & I/O Map
 
@@ -8,9 +8,9 @@ This document summarizes the Yamaha AN1x DM-board hardware architecture emulated
 |---|---|---|
 | `0x000000–0x0FFFFF` | 1 MiB Mask/EPROM | AN1x v1.04 OS, 128 Factory Voices (`0x06CDA0`), 128 Factory Patterns (`0x0918A0`), VOP3 microcode (`0x0D063A`, init `0x0D2058`), VOP3 Mask ROM table copy (`0x0E496C`). Auto-handles 16-bit byte-swapped dumps (`00 00 D8 09` vs `00 00 09 D8`). |
 | `0x200000–0x23FFFF` | 256 KiB Battery-Backed SRAM | User/Factory Voices (`0x200000–0x224AFF`), Factory Patterns (`0x224B00–0x226DFF`), User Patterns (`0x226E00–0x2290FF`), Active Edit Buffer (`0x229100` Common, `0x2297AE` Scene 1, `0x229822` Scene 2, `0x2298FC` StepSeq), System Setup (`0x2298DA` / `0x22AEF8`, NVRAM magic `@0x2298F6 = 0x5A`), RTOS stacks & I/O shadows (`0x22B000–0x23FFFF`). |
-| `0x400000–0x40003F` | Yamaha YSS233-F ("MDSP") | Stereo multi-effects DSP (`0x400005` status poll bits `[4:0] == 0`). |
-| `0x440000–0x4400FF` | Yamaha YSS236-F ("VOP3 #1") | Voices 0–4 (16-bit host registers `reg = (addr & 0xFF) >> 1`). |
-| `0x480000–0x4800FF` | Yamaha YSS236-F ("VOP3 #2") | Voices 5–9 (enabled when Port 9 DR `0xFFD2` bit 2 == 0, setting `@0x23CBC3 = 1`). |
+| `0x400000–0x40003F` | YSS233-F ("MDSP") | Stereo multi-effects DSP (`0x400005` status poll bits `[4:0] == 0`). |
+| `0x440000–0x4400FF` | YSS236-F ("VOP3 #1") | Voices 0–4 (16-bit host registers `reg = (addr & 0xFF) >> 1`). |
+| `0x480000–0x4800FF` | YSS236-F ("VOP3 #2") | Voices 5–9 (enabled when Port 9 DR `0xFFD2` bit 2 == 0, setting `@0x23CBC3 = 1`). |
 | `0x600000` | PKS 61-Key Scanner | Keyboard scanner shift-register readback (`0xFF` = idle). |
 | `0x680000` | Front-Panel Switch Matrix | Active-low 8-bit column readback selected by Port 6 DR (`0xFFCB` bits `[2:0]`). |
 | `0xFFFD10–0xFFFF0F` | H8/3002 Internal RAM | 512 B fast on-chip SRAM (interrupt stack, RTOS scratch). |
@@ -20,7 +20,7 @@ This document summarizes the Yamaha AN1x DM-board hardware architecture emulated
 - The AN1x OS runs on Hitachi's HI-H8/300H real-time kernel, which unlocks and re-locks interrupts atomically via consecutive `ANDC #0x3F, CCR` (`0x0003A8` / `0x000142`) followed immediately by `ORC #0xC0, CCR`.
 - On real H8/300H silicon, interrupts are inhibited for exactly **one instruction** after any `LDC`, `ANDC`, `ORC`, or `XORC` targeting `CCR`. Emulating this inhibition (`inhibitIrq_`) prevents ISR stack corruption during RTOS task context switches.
 
-## 2. Dual Yamaha YSS236-F ("VOP3") Silicon Findings
+## 2. Dual YSS236-F ("VOP3") Silicon Findings
 
 Each VOP3 executes a 512-step VLIW microcode pass once per sample at the AN1x master crystal rate of **`44,100 Hz`** (`22.5792 MHz / 512`). Reverse-engineering the AN1x v1.04 synthesis microcode (`0x0D063A`) revealed several AN1x-specific YSS236 hardware behaviors beyond generic effects-mode documentation:
 

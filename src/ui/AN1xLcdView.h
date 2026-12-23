@@ -8,7 +8,7 @@
 
 namespace an1xui {
 
-// Authentic 1997 Yamaha AN1x Transreflective Sage-Green 10+5 Custom HD44780 LCD
+// Authentic 1997 AN1x Transreflective Sage-Green 10+5 Custom HD44780 LCD
 class AN1xLcdView : public juce::Component, public juce::SettableTooltipClient {
 public:
     struct State {

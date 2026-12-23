@@ -8,7 +8,7 @@
 
 namespace openan1x {
 
-// Bit-banged HD44780 LCD Controller matching Yamaha AN1x DM-board wiring:
+// Bit-banged HD44780 LCD Controller matching AN1x DM-board wiring:
 //   Data bus D[5,4,3,2,0] = Port A DR (0xFFD3) & 0x3D
 //   Data bus D[7,6,1]     = Port B DR (0xFFD6) & 0xC2
 //   RS (0=cmd, 1=data)    = Port B DR (0xFFD6) bit 2

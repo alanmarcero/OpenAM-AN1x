@@ -1,7 +1,7 @@
 /*
  * Derived from musicastudio/VOP3 (BSD-3-Clause)
  * Copyright (c) Wouter van Nifterick, Zhiyuan Wan, and James Hansen.
- * Adapted for OpenAN1x (Yamaha AN1x Dual-VOP3 Hardware Emulator).
+ * Adapted for OpenAN1x (AN1x Dual-VOP3 Hardware Emulator).
  */
 #pragma once
 
@@ -14,7 +14,7 @@
 
 namespace openan1x {
 
-// Yamaha YSS236-F (XT013A00) "VOP3" 512-step VLIW DSP microcode execution engine.
+// YSS236-F (XT013A00) "VOP3" 512-step VLIW DSP microcode execution engine.
 // Runs at 24.576 MHz / 512 steps = 48,000 Hz.
 class Yss236Core {
 public:
@@ -25,7 +25,7 @@ public:
     static constexpr int MCELLS    = 64;
     static constexpr int SLOTS_IO  = 16;
 
-    // Hardware pipeline latencies & fixed-point scales (measured on Yamaha YSS236 silicon)
+    // Hardware pipeline latencies & fixed-point scales (measured on YSS236 silicon)
     static constexpr int    LAT       = 3;     // r/t write lands 3 steps later
     static constexpr int    CAPMIN    = 5;     // RAM capture window: 5..11 steps back
     static constexpr int    XFER_FROM = 3;     // steps 000..002 perform no RAM transfer

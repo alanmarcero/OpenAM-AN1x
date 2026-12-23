@@ -20,7 +20,8 @@ namespace an1xui {
 class An1xPanel : public juce::Component {
 public:
     static constexpr int kWidth  = 1340;
-    static constexpr int kHeight = 610;
+    static constexpr int kHeight = 650;
+    static constexpr int kDeckShiftY = 40;
 
     explicit An1xPanel(OpenAN1xProcessor& proc);
     ~An1xPanel() override;
@@ -109,6 +110,16 @@ private:
     std::unique_ptr<An1xButton> storeBtn_;
     std::unique_ptr<An1xButton> arpSeqBtn_;
 
+    // Analog Unison Ensemble hardware module (between upper matrix/bezel and keybed)
+    std::unique_ptr<An1xButton> unisonOnBtn_;
+    std::unique_ptr<An1xButton> unisonModelBtn_;
+    juce::Slider unisonVoicesSlider_;
+    juce::Slider unisonDetuneSlider_;
+    juce::Slider unisonSpreadSlider_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonVoicesAttach_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonDetuneAttach_;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonSpreadAttach_;
+
     // Bottom-left authentic performance wing + 61-key synthesizer keybed
     RibbonControl ribbon_;
     WheelControl pitchWheel_{ "PITCH", true };
@@ -128,6 +139,12 @@ private:
     juce::Rectangle<float> mdspStripRect_;
     std::array<juce::Rectangle<float>, 8> knobCardRects_;
     juce::Rectangle<float> schematicRect_;
+    juce::Rectangle<float> unisonBoxRect_;
+    bool unisonOn_ = false;
+    int unisonModel_ = 1;
+    int unisonVoices_ = 4;
+    float unisonDetune_ = 14.0f;
+    float unisonSpread_ = 75.0f;
 
     int lastMovedKnob_ = 4; // Default to VCF Cutoff (index 4 in kKnobLegends) for knob data graph
     int hoverSchematicStage_ = -1;
@@ -141,6 +158,7 @@ private:
     void buildMatteGrainTexture();
     void rebuildStaticBackdropIfNeeded(float scale);
     void openRomChooser();
+    void openUnisonModelMenu();
     void toggleMdspEffects();
     void applySnapshotToControls(float activeKnobNorm);
     void pulseHardwareSwitch(openan1x::AN1xBoard::SwitchId sw);
@@ -162,6 +180,7 @@ private:
     void drawKeypadAndPerfLegends(juce::Graphics& g) const;
     void drawAn1xGoldEmblem(juce::Graphics& g) const;
     void drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const;
+    void drawAnalogUnisonModule(juce::Graphics& g) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(An1xPanel)
 };

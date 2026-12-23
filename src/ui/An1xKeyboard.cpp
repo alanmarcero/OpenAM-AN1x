@@ -45,7 +45,7 @@ juce::Rectangle<float> An1xKeyboard::getKeyRect(int note) const {
         return { x0, 0.0f, x1 - x0, h };
     }
 
-    // Authentic Yamaha synth asymmetric black-key center offsets
+    // Authentic synth asymmetric black-key center offsets
     float shift = 0.0f;
     switch (pc) {
         case 1:  shift = -0.09f; break;
@@ -90,7 +90,7 @@ void An1xKeyboard::paint(juce::Graphics& g) {
         noteDown[size_t(n)] = state_.isNoteOnForChannels(0xFFFF, n);
     }
 
-    // Pass 1: Authentic Yamaha warm ivory-white keys
+    // Pass 1: Authentic warm ivory-white keys
     for (int n = kLowestNote; n <= kHighestNote; ++n) {
         if (isBlackKey(n)) continue;
 

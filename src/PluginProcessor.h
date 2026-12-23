@@ -6,6 +6,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "hw/AN1xBoard.h"
 #include "suite/AbSlots.h"
+#include "suite/AnalogUnisonEnsemble.h"
 #include "suite/ExtendedSettings.h"
 #include "suite/ExtendedSettingsDialog.h"
 #include "suite/LastSessionState.h"
@@ -99,7 +100,7 @@ public:
     ~OpenAN1xProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override;
     void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -249,6 +250,13 @@ private:
     const MidiCcMapping::Entry* ccModWheel_ = nullptr;
     const MidiCcMapping::Entry* ccRibbonX_ = nullptr;
     const MidiCcMapping::Entry* ccRibbonZ_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonOn_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonModel_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonVoices_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonDetune_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonSpread_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonBody_ = nullptr;
+    const MidiCcMapping::Entry* ccUnisonVintage_ = nullptr;
     std::array<const MidiCcMapping::Entry*, 8> ccKnobs_{};
     uint64_t lastUndoHash_ = 0;
     suite::StateUndoManager undo_;
@@ -256,6 +264,7 @@ private:
     suite::ExtendedSettings extSettings_;
     mutable suite::TripleBuffer<suite::RtSettings> rtSettings_;
     suite::MtsEspClient mtsEsp_;
+    suite::AnalogUnisonEnsemble analogUnison_;
     suite::SafetyLimiter safetyLimiter_;
     suite::MidiOutFramer<> midiOutFramer_;
     juce::MidiBuffer deferredMidi_;

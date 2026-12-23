@@ -1,7 +1,7 @@
 /*
  * Derived from musicastudio/VOP3 (BSD-3-Clause)
  * Copyright (c) Wouter van Nifterick, Zhiyuan Wan, and James Hansen.
- * Adapted for OpenAN1x (Yamaha AN1x Dual-VOP3 Hardware Emulator).
+ * Adapted for OpenAN1x (AN1x Dual-VOP3 Hardware Emulator).
  */
 #include "Vop3Dsp.h"
 #include <algorithm>

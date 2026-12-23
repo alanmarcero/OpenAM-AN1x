@@ -105,9 +105,9 @@ int main(int argc, char** argv) {
         return hasValidVoiceName(frameAt(s));
     });
 
-    check(headersOk, "All 128 frames match Yamaha AN1x User Voice header (F0 43 00 5C 0F 16 11 <slot> 00 ... F7)");
+    check(headersOk, "All 128 frames match AN1x User Voice header (F0 43 00 5C 0F 16 11 <slot> 00 ... F7)");
     check(interiorOk, "All 128 frames contain only 7-bit (< 0x80) interior bytes");
-    check(checksumsOk, "All 128 frames carry valid Yamaha two's-complement checksums over bytes 4..1950");
+    check(checksumsOk, "All 128 frames carry valid two's-complement checksums over bytes 4..1950");
     check(namesOk, "All 128 frames contain non-blank printable 10-char ASCII voice names at bytes 9..18");
     check(nameEquals(frameAt(0), "BA AlwsMog") && nameEquals(frameAt(127), "LD Saw 4 Y"),
           "Boundary voice names match expected slots 001 ('BA AlwsMog') and 128 ('LD Saw 4 Y')");

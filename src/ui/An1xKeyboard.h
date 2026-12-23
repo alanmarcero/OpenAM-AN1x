@@ -7,7 +7,7 @@
 
 namespace an1xui {
 
-// Photorealistic 3D 61-key Yamaha AN1x synthesizer keyboard (C2..C7, MIDI 36..96)
+// Photorealistic 3D 61-key AN1x synthesizer keyboard (C2..C7, MIDI 36..96)
 class An1xKeyboard : public juce::Component,
                      private juce::MidiKeyboardStateListener,
                      private juce::AsyncUpdater {

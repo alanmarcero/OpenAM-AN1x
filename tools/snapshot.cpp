@@ -25,7 +25,7 @@ static OpenAN1xProcessor::UiSnapshot makeDemoSnapshot() {
     s.lcdText          = "MajorBrass  004";
     s.currentVoice     = 3;
     s.currentVoiceName = "MajorBrass";
-    s.romFilename      = "YAMAHA-AN1x-1.04.BIN";
+    s.romFilename      = "AN1x-1.04.BIN";
     s.ledScene1        = true;
     s.ledScene2        = false;
     s.ledKnobGroup[5]  = true; // VCF active (authentic seafoam-teal group)
@@ -164,9 +164,9 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             return im.getPixelAt(OpenAN1xEditor::kWidth / 2, OpenAN1xEditor::kHeight / 2);
         };
         const auto normalPx = renderCenterPixel();
-        ed.fileDragEnter({ "YAMAHA-AN1x-1.04.BIN" }, 100, 100);
+        ed.fileDragEnter({ "AN1x-1.04.BIN" }, 100, 100);
         const auto dragPx = renderCenterPixel();
-        ed.fileDragExit({ "YAMAHA-AN1x-1.04.BIN" });
+        ed.fileDragExit({ "AN1x-1.04.BIN" });
         const auto afterPx = renderCenterPixel();
         check(dragPx != normalPx && afterPx == normalPx,
               "File drag-over overlay renders visibly over child panel (paintOverChildren)");
@@ -423,10 +423,10 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
     // 13. File drag-and-drop filters unrelated files and loads ROMs before SysEx banks
     {
         const auto plan = OpenAN1xEditor::classifyDroppedFiles({
-            "README.txt", "bank.syx", ".DS_Store", "YAMAHA-AN1x-1.04.BIN", "extra.zip"
+            "README.txt", "bank.syx", ".DS_Store", "AN1x-1.04.BIN", "extra.zip"
         });
         const bool planOk = (plan.romFiles.size() == 2 &&
-                             plan.romFiles[0] == "YAMAHA-AN1x-1.04.BIN" &&
+                             plan.romFiles[0] == "AN1x-1.04.BIN" &&
                              plan.romFiles[1] == "extra.zip" &&
                              plan.sysexFiles.size() == 1 &&
                              plan.sysexFiles[0] == "bank.syx");
@@ -491,7 +491,40 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         const auto tmpSyx = juce::File::createTempFile(".an1x_export.syx");
         const bool syxOk = p1.exportCurrentVoiceSysex(tmpSyx) && tmpSyx.getSize() > 1000;
         tmpSyx.deleteFile();
-        check(syxOk, "Yamaha AN1x Single Voice Bulk Dump .syx export succeeds");
+        check(syxOk, "AN1x Single Voice Bulk Dump .syx export succeeds");
+
+        // Verify Analog Unison Ensemble APVTS parameters & DSP stage
+        {
+            auto* uniOn = p1.apvts.getParameter("openam_unison_on");
+            auto* uniMod = p1.apvts.getParameter("openam_unison_model");
+            auto* uniVoices = p1.apvts.getParameter("openam_unison_voices");
+            auto* uniDet = p1.apvts.getParameter("openam_unison_detune");
+            auto* uniSpr = p1.apvts.getParameter("openam_unison_spread");
+            const bool paramsExist = uniOn && uniMod && uniVoices && uniDet && uniSpr;
+            suite::AnalogUnisonEnsemble ens;
+            ens.prepare(48000.0);
+            std::array<float, 256> testL{}, testR{};
+            for (size_t i = 0; i < 256; ++i) {
+                const float s = 0.35f * std::sin(float(i) * 0.12f);
+                testL[i] = s;
+                testR[i] = s;
+            }
+            suite::AnalogUnisonEnsemble::Params up;
+            up.enabled = true;
+            up.model = 1;
+            up.voices = 6;
+            up.detuneCents = 18.0f;
+            up.spread = 0.85f;
+            ens.process(testL.data(), testR.data(), 256, up);
+            float stereoDiff = 0.0f;
+            bool allFin = true;
+            for (size_t i = 0; i < 256; ++i) {
+                if (!std::isfinite(testL[i]) || !std::isfinite(testR[i])) allFin = false;
+                stereoDiff = std::max(stereoDiff, std::fabs(testL[i] - testR[i]));
+            }
+            check(paramsExist && allFin && stereoDiff > 1e-3f,
+                  "Analog Unison Ensemble APVTS parameters & stereo DSP stage verified");
+        }
 
         const auto tmpAn1 = juce::File::createTempFile(".an1x_test.an1");
         std::vector<uint8_t> an1Data(16 + 0x0496u, 0x33u);
@@ -813,7 +846,7 @@ int main(int argc, char** argv) {
     }
 
     if (hasLiveRom) {
-        check(true, "Auto-discovered and booted Yamaha AN1x v1.04 ROM");
+        check(true, "Auto-discovered and booted AN1x v1.04 ROM");
         proc.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Vcf, true);
         proc.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Vcf, false);
         for (int i = 0; i < 8; ++i) {

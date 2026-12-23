@@ -7,7 +7,7 @@
 
 namespace openan1x {
 
-// Yamaha YSS233-F ("MDSP") Effects DSP @ 0x400000..0x400031.
+// YSS233-F ("MDSP") Effects DSP @ 0x400000..0x400031.
 // Emulates the hardware bus register interface for the AN1x H8/3002 firmware and renders
 // the AN1x stereo effects chain (Variation Effect, Stereo Delay, Reverb, and 3-Band EQ)
 // at the native 48 kHz internal clock.

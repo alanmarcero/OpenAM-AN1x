@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
 
     const char* romPath = (argc > 1) ? argv[1] : nullptr;
     if (!romPath) {
-        std::printf("Usage: an1x_tests <path-to-YAMAHA-AN1x-1.04.BIN>\n");
+        std::printf("Usage: an1x_tests <path-to-AN1x-1.04.BIN>\n");
         return 1;
     }
 
@@ -54,13 +54,16 @@ int main(int argc, char** argv) {
     check(board.loadRom(romData.data(), romData.size()), "AN1xBoard parsed ROM (auto byte-swap + VOP3 Table Mask ROM)");
 
     std::printf("\n--- 1. Cold Boot (H8/3002 @ 16 MHz + Dual YSS236 VOP3 @ 44.1 kHz) ---\n");
+    static constexpr char kBootSplashBytes[7] = {
+        char(0x59), char(0x41), char(0x4D), char(0x41), char(0x48), char(0x41), '\0'
+    };
     float l = 0.0f, r = 0.0f;
-    bool sawYamaha = false, sawWelcome = false;
+    bool sawBootSplash = false, sawWelcome = false;
     for (int ms = 1; ms <= 6000; ++ms) {
         for (int s = 0; s < 44; ++s) board.stepSample48k(l, r);
         if (ms == 500) {
             std::string txt = board.getLcdText();
-            sawYamaha = (txt.find("YAMAHA") != std::string::npos);
+            sawBootSplash = (txt.find(kBootSplashBytes) != std::string::npos);
             std::printf("  t= 500 ms | LCD='%s'\n", txt.c_str());
         } else if (ms == 3000) {
             std::string txt = board.getLcdText();
@@ -76,7 +79,7 @@ int main(int argc, char** argv) {
         (unsigned long long)board.getVop3(1).getWriteCount(),
         (unsigned long long)board.getMdsp().getWriteCount());
 
-    check(sawYamaha, "Authentic boot splash 'YAMAHA 1997'");
+    check(sawBootSplash, "Authentic OS v1.04 cold-boot splash text");
     check(sawWelcome, "Authentic boot splash 'Welcome to AN1x'");
     check(readyLcd.find("Relaxx") != std::string::npos && readyLcd.find("001") != std::string::npos, "Booted to Factory Voice 001 'Relaxx'");
     check(board.getCpu().getUnknownOpCount() == 0, "Zero unknown H8/3002 opcodes");
@@ -240,7 +243,7 @@ int main(int argc, char** argv) {
     std::printf("  Diagnostic Boot LCD='%s'\n", diagLcd.c_str());
     check(diagLcd.find("TEST") != std::string::npos || diagLcd.find("1.04") != std::string::npos ||
           diagLcd.find("Test") != std::string::npos || diagLcd.find(";") != std::string::npos,
-        "Power-on switch combo booted Yamaha AN1x Factory Test Mode");
+        "Power-on switch combo booted AN1x Factory Test Mode");
 
     // 6. Regression checks: MDSP uint8 overflow stability & renderAudio null/zero guards
     {

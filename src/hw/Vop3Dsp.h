@@ -1,7 +1,7 @@
 /*
  * Derived from musicastudio/VOP3 (BSD-3-Clause)
  * Copyright (c) Wouter van Nifterick, Zhiyuan Wan, and James Hansen.
- * Adapted for OpenAN1x (Yamaha AN1x Dual-VOP3 Hardware Emulator).
+ * Adapted for OpenAN1x (AN1x Dual-VOP3 Hardware Emulator).
  */
 #pragma once
 #include <cstddef>
@@ -48,7 +48,7 @@ constexpr uint32_t AUTO_INCREMENT = 0x8000;
 enum Wave { TRIANGLE, SAW_DOWN, SAW_UP, SQUARE, SINE, SAMPLE_HOLD };
 } // namespace vop3reg
 
-// Full Yamaha YSS236-F ("VOP3") chip wrapper: host register interface, 16 LFOs, 16 EGs,
+// Full YSS236-F ("VOP3") chip wrapper: host register interface, 16 LFOs, 16 EGs,
 // AN1x 1 Mbit table Mask ROM loader, and 48 kHz sample execution.
 class Vop3Dsp {
 public:
