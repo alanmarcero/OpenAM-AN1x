@@ -161,6 +161,9 @@ if(OPENAN1X_BUILD_PLUGIN)
             juce::juce_audio_utils
             juce::juce_gui_extra
             juce::juce_recommended_config_flags)
+        if(MSVC)
+            target_link_options(OpenAN1xShot PRIVATE /STACK:16777216)
+        endif()
         add_test(NAME an1x_ui_suite_checks COMMAND OpenAN1xShot --verify-ui)
         add_test(NAME an1x_stuck_notes COMMAND OpenAN1xShot --stuck-notes)
         set_tests_properties(an1x_stuck_notes PROPERTIES SKIP_RETURN_CODE 77)
