@@ -674,6 +674,11 @@ void An1xPanel::mouseDown(const juce::MouseEvent& e) {
         openRomChooser();
         return;
     }
+    const bool fxZone = mdspStripRect_.contains(e.position) || hitTestSchematicStage(e.position) == 4;
+    if (fxZone && (e.mods.isPopupMenu() || e.mods.isAltDown())) {
+        processor_.midiCc().showMenu("fx_enabled", *this, localAreaToGlobal(juce::Rectangle<int>(e.x, e.y, 1, 1)));
+        return;
+    }
     if (mdspStripRect_.contains(e.position)) {
         if (!snap_.romLoaded) { openRomChooser(); return; }
         toggleMdspEffects();
