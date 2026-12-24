@@ -480,7 +480,7 @@ void An1xButton::paint(juce::Graphics& g) {
 }
 
 void An1xButton::mouseDown(const juce::MouseEvent& e) {
-    if (e.mods.isPopupMenu() && onRightClick) {
+    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
         onRightClick();
         return;
     }
@@ -739,12 +739,17 @@ void WheelControl::paint(juce::Graphics& g) {
 }
 
 void WheelControl::mouseDown(const juce::MouseEvent& e) {
+    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
+        onRightClick();
+        return;
+    }
     dragging_ = true;
     dragStartVal_ = value_;
     dragStartY_   = float(e.y);
 }
 
 void WheelControl::mouseDrag(const juce::MouseEvent& e) {
+    if (!dragging_) return;
     const float dy = dragStartY_ - float(e.y);
     const float rangePx = std::max(44.0f, float(getHeight()) * 0.62f);
     const float delta = dy / rangePx;
@@ -850,6 +855,10 @@ void RibbonControl::updateFromMouse(const juce::MouseEvent& e) {
 }
 
 void RibbonControl::mouseDown(const juce::MouseEvent& e) {
+    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
+        onRightClick();
+        return;
+    }
     touched_ = true;
     updateFromMouse(e);
 }
@@ -859,6 +868,7 @@ void RibbonControl::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void RibbonControl::mouseUp(const juce::MouseEvent&) {
+    if (!touched_) return;
     touched_ = false;
     zPos_ = 0.0f;
     repaint();

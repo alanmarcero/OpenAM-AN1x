@@ -134,6 +134,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     fxToggleBtn_->setTooltip("Toggle YSS233 MDSP Stereo Effects (Variation, Delay, Reverb, EQ)");
     fxToggleBtn_->setActive(true);
     fxToggleBtn_->onClick = [this] { toggleMdspEffects(); };
+    fxToggleBtn_->onRightClick = [this] { processor_.midiCc().showMenu("fx_enabled", *fxToggleBtn_); };
     addAndMakeVisible(*fxToggleBtn_);
 
     panicBtn_ = std::make_unique<An1xButton>("PANIC", An1xButton::Style::UtilitySwitch);
@@ -303,6 +304,8 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     pitchWheel_.onChange = [this](float v) { processor_.setPitchBendWheel(v); };
     modWheel_.onChange   = [this](float v) { processor_.setModWheel(v); };
     ribbon_.onTouch      = [this](float x, float z, bool t) { processor_.setRibbonController(x, z, t); };
+    modWheel_.onRightClick = [this] { processor_.midiCc().showMenu("mod_wheel", modWheel_); };
+    ribbon_.onRightClick   = [this] { processor_.midiCc().showMenu({ "ribbon_x", "ribbon_z" }, ribbon_); };
     addAndMakeVisible(ribbon_);
     addAndMakeVisible(pitchWheel_);
     addAndMakeVisible(modWheel_);
