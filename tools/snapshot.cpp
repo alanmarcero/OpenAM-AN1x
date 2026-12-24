@@ -392,6 +392,36 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         fx->setValueNotifyingHost(fxBefore);
     }
 
+    // 9f. Extended Settings shows no control for a setting that the plugin never reads
+    {
+        ed.setSettingsOverlayVisible(true);
+        juce::StringArray texts;
+        std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
+            if (auto* label = dynamic_cast<juce::Label*>(&c)) texts.add(label->getText());
+            if (auto* button = dynamic_cast<juce::Button*>(&c)) texts.add(button->getButtonText());
+            if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c)) {
+                texts.addArray(tabs->getTabNames());
+                for (int i = 0; i < tabs->getNumTabs(); ++i) collect(*tabs->getTabContentComponent(i));
+            }
+            for (auto* child : c.getChildren()) collect(*child);
+        };
+        for (auto* child : ed.getChildren())
+            if (auto* dialog = dynamic_cast<suite::ExtendedSettingsDialog*>(child)) collect(*dialog);
+        ed.setSettingsOverlayVisible(false);
+        const juce::StringArray unread{ "Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:",
+            "Turbo MIDI (vs Authentic 31.25 kbps UART)", "CPU Multicore Processing", "OpenGL UI Acceleration (restart editor)",
+            "Pitch Bend Override:", "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)", "Assignable Macros (1-8):",
+            "Master A4 (Hz):", "Fine Tune (cents):", "Polyphony Limit (0=Def):", "Vintage Drift:", "Stereo Voice Spread:",
+            "Voice Steal Priority:", "Mono Note Priority:", "Authentic Hardware DAC Character", "Load Scala (.scl)...",
+            "Show Tooltips", "Show On-Screen Keyboard", "Post-FX" };
+        juce::StringArray shown;
+        for (const auto& t : unread)
+            if (texts.contains(t)) shown.add(t);
+        std::printf("Extended Settings unread controls shown: %d (%s)\n", shown.size(), shown.joinIntoString(", ").toRawUTF8());
+        check(shown.isEmpty() && texts.contains("Velocity Curve:"),
+              "Extended Settings hides every control whose setting the plugin never reads");
+    }
+
     // 9g. Validators and test hosts stay out of the last-session file
     {
         check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
