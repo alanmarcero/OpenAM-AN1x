@@ -494,10 +494,30 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         check(p2.readEditBufferByte(s1Rel + 5) == 0x2Bu && p2.readEditBufferByte(s2Rel + 5) == 0x5Au,
               "Live unsaved SRAM edit buffer survives DAW state round-trip");
 
+        // Bit 7 of a FreeEG byte must survive the export.
         const auto tmpSyx = juce::File::createTempFile(".an1x_export.syx");
-        const bool syxOk = p1.exportCurrentVoiceSysex(tmpSyx) && tmpSyx.getSize() > 1000;
+        const uint8_t savedEg = p1.readEditBufferByte(0x0100u);
+        p1.writeEditBufferByte(0x0100u, 0xA5u);
+        juce::MemoryBlock exported;
+        const bool syxOk = p1.exportCurrentVoiceSysex(tmpSyx) && tmpSyx.loadFileAsData(exported);
+        const auto* f = static_cast<const uint8_t*>(exported.getData());
+        bool frameOk = exported.getSize() == 1953u && f[0] == 0xF0u && f[1952] == 0xF7u
+                       && f[4] == 0x0Fu && f[5] == 0x16u && f[6] == 0x11u && f[8] == 0x00u
+                       && (((f[417] & 1u) << 7) | f[418]) == 0xA5u;
+        uint32_t sum = 0;
+        for (size_t i = 4; frameOk && i < 1952u; ++i) sum += f[i];
+        frameOk = frameOk && (sum & 0x7Fu) == 0u;
+        if (frameOk && p1.getUiSnapshot().romLoaded) {
+            OpenAN1xProcessor p3;
+            p3.prepareToPlay(48000.0, 256);
+            p3.loadSysexFromFile(tmpSyx);
+            p3.setCurrentProgram(f[7] ^ 1);
+            p3.setCurrentProgram(f[7]);
+            frameOk = p3.readEditBufferByte(0x0100u) == 0xA5u;
+        }
         tmpSyx.deleteFile();
-        check(syxOk, "AN1x Single Voice Bulk Dump .syx export succeeds");
+        p1.writeEditBufferByte(0x0100u, savedEg);
+        check(syxOk && frameOk, "Voice export writes a 1953-byte 11 <slot> 00 frame that the importers accept");
 
         // Verify Analog Unison Ensemble APVTS parameters & DSP stage
         {
