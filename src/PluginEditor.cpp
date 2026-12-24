@@ -2369,9 +2369,26 @@ void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
                 });
         };
 
+        suite::ExtendedSettingsCapabilities caps;
+        caps.showQuality = false;
+        caps.showSafetyBuffer = false;
+        caps.showTurboMidi = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showPitchBendOverride = false;
+        caps.showMpe = false;
+        caps.showMacros = false;
+        caps.showTuningControls = false;
+        caps.showVoiceControls = false;
+        caps.showVintageDrift = false;
+        caps.showVoiceSpread = false;
+        caps.showAuthenticDac = false;
+        caps.showTooltips = false;
+        caps.showKeyboardToggle = false;
+        caps.showPostFxTab = false;
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
             processor_.getExtendedSettings(), &processor_.midiCc(), &processor_.mtsClient(),
-            hwInfo, std::move(cb), "OpenAM-AN1x");
+            hwInfo, std::move(cb), "OpenAM-AN1x", std::move(caps));
         settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
         addChildComponent(*settingsDialog_);
     }
