@@ -353,6 +353,23 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         }
         juce::PopupMenu::dismissAllActiveMenus();
         check(controls == 5 && allKept, "Right-click and Alt-click keep FX, UNISON, ANALOG, mod wheel and ribbon values");
+
+        int switches = 0;
+        int calls = 0;
+        for (auto* child : ed.panel().getChildren()) {
+            auto* btn = dynamic_cast<an1xui::An1xButton*>(child);
+            if (btn == nullptr || !(btn->getTooltip().startsWith("Store Voice") || btn->getTooltip().startsWith("Boot AN1x")))
+                continue;
+            ++switches;
+            const auto onStateChange = btn->onStateChange;
+            const auto onClick = btn->onClick;
+            btn->onStateChange = [&calls](bool) { ++calls; };
+            btn->onClick = [&calls] { ++calls; };
+            for (const auto mods : { rightClick, altClick }) menuClick(*btn, mods);
+            btn->onStateChange = onStateChange;
+            btn->onClick = onClick;
+        }
+        check(switches == 2 && calls == 0, "Right-click and Alt-click on STORE and TEST do nothing");
     }
 
     // 9c. Right-click and Alt-click on panel knobs open the menu and keep the value
