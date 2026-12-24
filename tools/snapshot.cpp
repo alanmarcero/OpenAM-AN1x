@@ -387,6 +387,15 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
               "Validators and test hosts do not write the last-session file");
     }
 
+    // 9j. Crash recovery checks the settings file that the Standalone app writes
+#if JUCE_MAC
+    {
+        suite::LastSessionState settingsProbe(proc, "OpenAM-AN1x");
+        check(settingsProbe.standaloneSettingsFile() == juce::File("~/Library/Application Support/OpenAM-AN1x.settings"),
+              "Crash recovery checks the settings file the Standalone writes");
+    }
+#endif
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
