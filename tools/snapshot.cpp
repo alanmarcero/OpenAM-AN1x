@@ -416,6 +416,28 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         check(litOnlyWhenOn, "LIM button colour changes exactly when a click turns the limiter on or off");
     }
 
+    // 9i. The ANALOG menu offers Lock, CC Assignment and Value
+    {
+        std::function<void(juce::Component&, juce::StringArray&)> addTitles = [&](juce::Component& c, juce::StringArray& titles) {
+            if (auto* handler = c.getAccessibilityHandler()) titles.add(handler->getTitle());
+            for (auto* child : c.getChildren()) addTitles(*child, titles);
+        };
+        juce::StringArray titles;
+        for (auto* child : ed.panel().getChildren()) {
+            auto* tip = dynamic_cast<juce::SettableTooltipClient*>(child);
+            if (tip == nullptr || !tip->getTooltip().startsWith("Unison Circuit Model")) continue;
+            const auto now = juce::Time::getCurrentTime();
+            child->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), {},
+                                              juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier), 0.0f, 0.0f, 0.0f,
+                                              0.0f, 0.0f, child, child, now, {}, now, 1, false));
+            for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+                addTitles(*juce::Desktop::getInstance().getComponent(i), titles);
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
+        std::printf("ANALOG menu items: %s\n", titles.joinIntoString(" | ").toRawUTF8());
+        check(titles.contains("Lock / MIDI CC..."), "The ANALOG menu offers Lock / MIDI CC...");
+    }
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);

@@ -740,11 +740,18 @@ void An1xPanel::openUnisonModelMenu() {
     menu.addSeparator();
     menu.addItem(10, "ZDF Body Center Anchor", curModel > 0, bodyOn);
     menu.addItem(11, "Per-Card Vintage Drift & Trim", curModel > 0, vintOn);
+    menu.addSeparator();
+    menu.addItem(12, "Lock / MIDI CC...");
 
     juce::Component::SafePointer<An1xPanel> safeThis(this);
     menu.showMenuAsync(makePatchBrowserOptions(unisonModelBtn_.get()),
         [safeThis](int res) {
             if (safeThis == nullptr || safeThis->shuttingDown_ || res == 0) return;
+            if (res == 12) {
+                safeThis->processor_.midiCc().showMenu(
+                    { "openam_unison_model", "openam_unison_body", "openam_unison_vintage" }, *safeThis->unisonModelBtn_);
+                return;
+            }
             if (res >= 1 && res <= 3) {
                 if (auto* p = dynamic_cast<juce::AudioParameterChoice*>(safeThis->processor_.apvts.getParameter("openam_unison_model")))
                     p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(res - 1)));
