@@ -1226,10 +1226,14 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
 bool OpenAN1xProcessor::exportCurrentVoiceSysex(const juce::File& file) {
     std::lock_guard<std::mutex> lock(boardMutex_);
     const auto eb = board_.captureEditBuffer();
-    // AN1x Single Voice Bulk Dump packet (F0 43 00 5C <lenHi> <lenLo> 10 10 00 <payload...> <chk> F7)
+    // Inverse of decodeUserVoiceFrame: F0 43 00 5C 0F 16 11 <slot> 00 <payload...> <chk> F7
     std::vector<uint8_t> payload;
-    payload.reserve(0x0496u);
-    payload.insert(payload.end(), eb.begin(), eb.begin() + 0x0368u);
+    payload.reserve(kAn1xWireFrameLen);
+    payload.insert(payload.end(), eb.begin(), eb.begin() + kAn1xCommonLen);
+    for (size_t i = kAn1xCommonLen; i < kAn1xCommonLen + kAn1xFreeEgSramLen; ++i) {
+        payload.push_back(static_cast<uint8_t>(eb[i] >> 7));
+        payload.push_back(eb[i]);
+    }
     const size_t s1Off = openan1x::AN1xBoard::kScene1Offset - openan1x::AN1xBoard::kEditBufOffset;
     const size_t s2Off = openan1x::AN1xBoard::kScene2Offset - openan1x::AN1xBoard::kEditBufOffset;
     const size_t sqOff = openan1x::AN1xBoard::kStepSeqOffset - openan1x::AN1xBoard::kEditBufOffset;
@@ -1244,18 +1248,17 @@ bool OpenAN1xProcessor::exportCurrentVoiceSysex(const juce::File& file) {
     syx.push_back(0x43); // SysEx manufacturer ID
     syx.push_back(0x00); // Device 1
     syx.push_back(0x5C); // AN1x Model ID
+    const size_t chkStart = syx.size();
     const uint16_t byteCount = static_cast<uint16_t>(payload.size());
     syx.push_back(static_cast<uint8_t>((byteCount >> 7) & 0x7Fu));
     syx.push_back(static_cast<uint8_t>(byteCount & 0x7Fu));
-    const size_t chkStart = syx.size();
-    syx.push_back(0x10); // Edit buffer address Hi
-    syx.push_back(0x10); // Mid
+    syx.push_back(0x11); // Internal voice address Hi
+    syx.push_back(static_cast<uint8_t>(board_.getCurrentVoiceNumber() & 0x7F)); // Mid: voice slot
     syx.push_back(0x00); // Lo
     syx.insert(syx.end(), payload.begin(), payload.end());
     syx.push_back(an1xBulkChecksum(syx.data() + chkStart, syx.size() - chkStart));
     syx.push_back(0xF7);
 
-    if (hwMidiLinkOut_) hwMidiLinkOut_->sendMessageNow(juce::MidiMessage(syx.data(), static_cast<int>(syx.size())));
     const bool ok = file.replaceWithData(syx.data(), syx.size());
     setToastLocked(ok ? ("Exported AN1x SysEx: " + file.getFileName()) : "SysEx export failed");
     refreshSnapshotLocked();
