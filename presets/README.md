@@ -5,7 +5,7 @@
 - **File:** `Alan_M_AN1x_Bank_A.syx`
 - **Author:** Alan Marcero
 - **Size:** 249,984 bytes (128 × 1,953-byte AN1x OS v1.04 User Voice Bulk Dump frames)
-- **SHA-256:** `bf986bbdd45207ba43a4908ac3aaaf89ac595149463b472b61071ccb616544b1`
+- **SHA-256:** `fe965435c3dd4ea32a8ea62678e3b87cd141266e5db36280c963d485ff331c69`
 - **Patches:** 128 total (65 Bass, 54 Lead, 9 Pluck)
   - **Slots 001–100 (`0x00`–`0x63`):** 100 Phatty Rev1 patches (single-scene, concert-pitch tuned)
   - **Slots 101–128 (`0x64`–`0x7F`):** 28 Prophet '08 dual-layer Stack patches (dual Scene 1 + Scene 2 where Layer B is audible; 5 stacks with a silent Layer B use single-scene)
@@ -25,7 +25,7 @@ F0 43 00 5C 0F 16 11 <slot> 00 <1,942 data bytes> <checksum> F7
 
 ## Usage in OpenAM-AN1x
 
-`Alan_M_AN1x_Bank_A.syx` is embedded into OpenAM-AN1x at build time, seeded into the 128-voice SRAM bank on a fresh ROM load (starting at `001 BA AlwsMog`, unless restored session or DAW state provides SRAM), and listed as the read-only **Alan M Bank A** bank at the top of the Patch Browser. A user-supplied 1 MB AN1x OS v1.04 ROM is still required to load and play voices. The 128 factory ROM voices remain available in the read-only **AN1x Factory ROM (128 Voices)** bank and via **FACTORY** reset; clicking a patch from either read-only bank loads only that single voice into the active edit buffer without overwriting a different 128-voice SRAM bank.
+`Alan_M_AN1x_Bank_A.syx` is embedded into OpenAM-AN1x at build time, seeded into the 128-voice SRAM bank on a fresh ROM load (starting at `001 BA AlwMini`, unless restored session or DAW state provides SRAM), and listed as the read-only **Alan M Bank A** bank at the top of the Patch Browser. A user-supplied 1 MB AN1x OS v1.04 ROM is still required to load and play voices. The 128 factory ROM voices remain available in the read-only **AN1x Factory ROM (128 Voices)** bank and via **FACTORY** reset; clicking a patch from either read-only bank loads only that single voice into the active edit buffer without overwriting a different 128-voice SRAM bank.
 
 ## Notice
 

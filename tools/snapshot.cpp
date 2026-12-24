@@ -503,9 +503,9 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             const auto& seededBanks = romProc.patchManager().banks();
             const bool seededOk = loaded
                 && romProc.getCurrentProgram() == 0
-                && romProc.getProgramName(0) == "001 BA AlwsMog"
+                && romProc.getProgramName(0) == "001 BA AlwMini"
                 && romProc.getProgramName(127) == "128 LD Saw 4 Y"
-                && romProc.getUiSnapshot().currentVoiceName == "BA AlwsMog"
+                && romProc.getUiSnapshot().currentVoiceName == "BA AlwMini"
                 && seededBanks.size() >= 3
                 && seededBanks[0].id == "alan_m_bank_a"
                 && seededBanks[1].id == "rom_factory"
@@ -516,7 +516,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                 && seededBanks[1].patches.front().name == "001 TestFact01"
                 && seededBanks[2].id == "sram_voices"
                 && seededBanks[2].patches.size() == 128
-                && seededBanks[2].patches.front().name == "001 BA AlwsMog"
+                && seededBanks[2].patches.front().name == "001 BA AlwMini"
                 && !romProc.renameUserPatchBank("rom_factory", "Renamed")
                 && !romProc.deleteUserPatchBank("rom_factory")
                 && !romProc.duplicateUserPatchBank("rom_factory");
@@ -552,7 +552,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             romProc.setEditRotaryPosition(5);
             const bool reloaded = romProc.loadRomFromFile(tmpRom, false);
             const bool resetAfterReload = (romProc.getUiSnapshot().editRotaryPos == 0);
-            const bool reseeded = reloaded && romProc.getProgramName(0) == "001 BA AlwsMog";
+            const bool reseeded = reloaded && romProc.getProgramName(0) == "001 BA AlwMini";
             romProc.setStateInformation(savedRomState.getData(), int(savedRomState.getSize()));
             const auto& restoredBanks = romProc.patchManager().banks();
             const bool restoredFactoryOk = reseeded
@@ -571,7 +571,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                 if (tmpSram.replaceWithData(sramMb.getData(), sramMb.getSize()) && romProc.importSramBackup(tmpSram)) {
                     juce::MemoryBlock customState;
                     romProc.getStateInformation(customState);
-                    if (romProc.loadRomFromFile(tmpRom, false) && romProc.getProgramName(0) == "001 BA AlwsMog") {
+                    if (romProc.loadRomFromFile(tmpRom, false) && romProc.getProgramName(0) == "001 BA AlwMini") {
                         romProc.setStateInformation(customState.getData(), int(customState.getSize()));
                         const auto& cb = romProc.patchManager().banks();
                         restoredCustomOk = romProc.getProgramName(0) == "001 CustomSram"
@@ -663,22 +663,22 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             const auto* bundledPtr = p1.patchManager().findByUri("alan_m_bank_a::001");
             const auto snap0 = p1.getUiSnapshot();
             const bool liveSeeded = p1.getCurrentProgram() == 0
-                && p1.getProgramName(0) == "001 BA AlwsMog"
-                && snap0.currentVoiceName == "BA AlwsMog"
-                && snap0.lcdText.contains("BA AlwsMog")
+                && p1.getProgramName(0) == "001 BA AlwMini"
+                && snap0.currentVoiceName == "BA AlwMini"
+                && snap0.lcdText.contains("BA AlwMini")
                 && b0.size() >= 3 && b0[0].id == "alan_m_bank_a" && b0[1].id == "rom_factory"
                 && factPtr != nullptr && factPtr->name == "001 Relaxx";
             const bool loadedFact = factPtr != nullptr && p1.loadPatchRecord(suite::PatchRecord(*factPtr))
                 && p1.getCurrentProgram() == 0
                 && p1.getUiSnapshot().currentVoiceName == "Relaxx"
-                && p1.getProgramName(0) == "001 BA AlwsMog"
+                && p1.getProgramName(0) == "001 BA AlwMini"
                 && p1.patchManager().recents().isEmpty();
             const bool reloadedBundled = bundledPtr != nullptr && p1.loadPatchRecord(suite::PatchRecord(*bundledPtr))
                 && p1.getCurrentProgram() == 0
-                && p1.getUiSnapshot().currentVoiceName == "BA AlwsMog"
+                && p1.getUiSnapshot().currentVoiceName == "BA AlwMini"
                 && p1.patchManager().recents().isEmpty();
             check(liveSeeded && loadedFact && reloadedBundled,
-                  "Real ROM boots to seeded '001 BA AlwsMog', auditions 'rom_factory::001' on slot 0, and returns cleanly");
+                  "Real ROM boots to seeded '001 BA AlwMini', auditions 'rom_factory::001' on slot 0, and returns cleanly");
         }
         const size_t s1Rel = openan1x::AN1xBoard::kScene1Offset - openan1x::AN1xBoard::kEditBufOffset;
         const size_t s2Rel = openan1x::AN1xBoard::kScene2Offset - openan1x::AN1xBoard::kEditBufOffset;
@@ -897,7 +897,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                                 && banks.front().name == "Alan M Bank A"
                                 && banks.front().readOnly
                                 && banks.front().patches.size() == 128
-                                && banks.front().patches.front().name == "001 BA AlwsMog"
+                                && banks.front().patches.front().name == "001 BA AlwMini"
                                 && banks.front().patches.back().name == "128 LD Saw 4 Y"
                                 && !p1.renameUserPatchBank("alan_m_bank_a", "Renamed")
                                 && !p1.deleteUserPatchBank("alan_m_bank_a")
