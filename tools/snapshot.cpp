@@ -284,6 +284,49 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         check(toggled && restored, "Schematic EFFECT click toggles fx_enabled cleanly via shared helper");
     }
 
+    // 9b. Right-click and Alt-click on switches, the mod wheel and the ribbon open the menu and keep the value
+    {
+        auto menuClick = [](juce::Component& c, juce::ModifierKeys mods) {
+            const juce::Point<float> down(c.getWidth() * 0.8f, c.getHeight() * 0.5f);
+            const juce::Point<float> up(c.getWidth() * 0.3f, c.getHeight() * 0.2f);
+            const auto now = juce::Time::getCurrentTime();
+            auto event = [&](juce::Point<float> pos) {
+                return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos, mods,
+                                        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, down, now, 1, false);
+            };
+            c.mouseDown(event(down));
+            c.mouseDrag(event(up));
+            c.mouseUp(event(up));
+        };
+        const juce::ModifierKeys rightClick(juce::ModifierKeys::rightButtonModifier);
+        const juce::ModifierKeys altClick(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+        static constexpr std::pair<const char*, const char*> kTooltipToParam[] = {
+            { "Toggle YSS233", "fx_enabled" },
+            { "Toggle Zero-Allocation", "openam_unison_on" },
+            { "Unison Circuit Model", "openam_unison_model" },
+            { "Modulation Wheel", "mod_wheel" },
+        };
+        bool allKept = true;
+        int controls = 0;
+        for (auto* child : ed.panel().getChildren()) {
+            const char* paramId = dynamic_cast<an1xui::RibbonControl*>(child) != nullptr ? "ribbon_x" : nullptr;
+            if (auto* tip = dynamic_cast<juce::SettableTooltipClient*>(child)) {
+                const auto* match = std::find_if(std::begin(kTooltipToParam), std::end(kTooltipToParam),
+                                                 [tip](const auto& m) { return tip->getTooltip().startsWith(m.first); });
+                if (match != std::end(kTooltipToParam)) paramId = match->second;
+            }
+            if (paramId == nullptr) continue;
+            ++controls;
+            for (const auto mods : { rightClick, altClick }) {
+                const float before = proc.apvts.getRawParameterValue(paramId)->load();
+                menuClick(*child, mods);
+                allKept = allKept && proc.apvts.getRawParameterValue(paramId)->load() == before;
+            }
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
+        check(controls == 5 && allKept, "Right-click and Alt-click keep FX, UNISON, ANALOG, mod wheel and ribbon values");
+    }
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);

@@ -168,6 +168,7 @@ public:
     bool isDragging() const noexcept { return dragging_; }
 
     std::function<void(float)> onChange;
+    std::function<void()> onRightClick;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -196,6 +197,7 @@ public:
     bool isTouched() const noexcept { return touched_; }
 
     std::function<void(float x0to1, float z0to1, bool touched)> onTouch;
+    std::function<void()> onRightClick;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
