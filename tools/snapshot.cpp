@@ -378,6 +378,20 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
               "SoftClip is transparent at -6 dBFS and stays at the ceiling at +6 dBFS");
     }
 
+    // 9e. A state restore sets a bool parameter that holds a raw host value to exactly on
+    {
+        auto* fx = proc.apvts.getParameter("fx_enabled");
+        const float fxBefore = fx->getValue();
+        fx->setValueNotifyingHost(1.0f);
+        juce::MemoryBlock saved;
+        proc.getStateInformation(saved);
+        fx->setValueNotifyingHost(0.6f);
+        proc.setStateInformation(saved.getData(), int(saved.getSize()));
+        std::printf("fx_enabled after restore: %.4f\n", fx->getValue());
+        check(fx->getValue() == 1.0f, "State restore snaps a raw 0.6 bool value to exactly on");
+        fx->setValueNotifyingHost(fxBefore);
+    }
+
     // 9g. Validators and test hosts stay out of the last-session file
     {
         check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")

@@ -911,6 +911,10 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
         auto paramsTree = root.getChildWithName(apvts.state.getType());
         if (paramsTree.isValid())
             apvts.replaceState(paramsTree);
+        // replaceState keeps a raw bool value that snaps to the saved value. Snap it here.
+        for (auto* param : getParameters())
+            if (auto* boolParam = dynamic_cast<juce::AudioParameterBool*>(param))
+                param->setValue(boolParam->get() ? 1.0f : 0.0f);
         if (prevLock && masterVolParam != nullptr)
             masterVolParam->setValueNotifyingHost(prevMasterVolNorm);
 
