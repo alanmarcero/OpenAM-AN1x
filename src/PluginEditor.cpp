@@ -2107,6 +2107,7 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
 }
 
 OpenAN1xEditor::~OpenAN1xEditor() {
+    juce::PopupMenu::dismissAllActiveMenus();
     if (auditionActive_) {
         auditionActive_ = false;
         processor_.triggerAuditionChord(false);
