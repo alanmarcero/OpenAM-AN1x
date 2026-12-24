@@ -523,6 +523,46 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             check(seededOk,
                   "loadRomFromFile seeds Alan M Bank A into SRAM and exposes read-only 'rom_factory' behind it");
 
+            {
+                OpenAN1xEditor romEd(romProc);
+                an1xui::An1xButton* factoryBtn = nullptr;
+                for (auto* child : romEd.panel().getChildren())
+                    if (auto* b = dynamic_cast<an1xui::An1xButton*>(child); b != nullptr && b->getTooltip().startsWith("Restore all 128"))
+                        factoryBtn = b;
+                auto click = [factoryBtn](int mods) {
+                    const juce::Point<float> pos(10.0f, 10.0f);
+                    const auto now = juce::Time::getCurrentTime();
+                    const juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys(mods),
+                                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, factoryBtn, factoryBtn, now, pos, now, 1, false);
+                    factoryBtn->mouseDown(e);
+                    factoryBtn->mouseUp(e);
+                };
+                auto* modals = juce::ModalComponentManager::getInstance();
+                auto pump = [] { for (int i = 0; i < 4; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil(50); };
+                bool asked = false;
+                bool kept = false;
+                bool restored = false;
+                if (factoryBtn != nullptr) {
+                    pump();
+                    const int modalsBefore = modals->getNumModalComponents();
+                    click(juce::ModifierKeys::rightButtonModifier);
+                    click(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+                    click(juce::ModifierKeys::leftButtonModifier);
+                    pump();
+                    asked = modals->getNumModalComponents() == modalsBefore + 1;
+                    modals->cancelAllModalComponents();
+                    pump();
+                    kept = romProc.getProgramName(0) == "001 BA AlwMini";
+                    click(juce::ModifierKeys::leftButtonModifier);
+                    pump();
+                    if (auto* alert = modals->getModalComponent(0)) alert->exitModalState(1);
+                    pump();
+                    restored = romProc.getProgramName(0) == "001 TestFact01";
+                }
+                check(asked && kept && restored,
+                      "FACTORY asks before the reset: Restore resets SRAM; Cancel, right-click and Alt-click keep it");
+            }
+
             romProc.setEditRotaryPosition(4);
             const bool latched4 = (romProc.getUiSnapshot().editRotaryPos == 4);
 
