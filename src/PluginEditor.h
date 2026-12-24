@@ -14,8 +14,30 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace an1xui {
+
+// The slider ignores right-click and Alt-click; knobHoverListener_ opens the menu for them.
+class MenuClickGuardSlider final : public juce::Slider {
+public:
+    void mouseDown(const juce::MouseEvent& e) override {
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (!menuClick_) juce::Slider::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!menuClick_) juce::Slider::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!std::exchange(menuClick_, false)) juce::Slider::mouseUp(e);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) juce::Slider::mouseDoubleClick(e);
+    }
+
+private:
+    bool menuClick_ = false;
+};
 
 class An1xPanel : public juce::Component {
 public:
@@ -73,12 +95,12 @@ private:
     std::array<std::unique_ptr<An1xButton>, 3> scaleBtns_;
 
     // Authentic left inlay controls: Master Volume, Scene 1/2 + CTRL Morph, 8 Control Knobs
-    juce::Slider masterSlider_;
+    MenuClickGuardSlider masterSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttach_;
     std::unique_ptr<An1xButton> scene1Btn_;
     std::unique_ptr<An1xButton> scene2Btn_;
     std::unique_ptr<An1xButton> sceneCtrlBtn_;
-    std::array<juce::Slider, 8> knobs_;
+    std::array<MenuClickGuardSlider, 8> knobs_;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 8> knobAttachments_;
     struct HoverRepaintListener : public juce::MouseListener {
         An1xPanel& owner;
@@ -113,9 +135,9 @@ private:
     // Analog Unison Ensemble hardware module (between upper matrix/bezel and keybed)
     std::unique_ptr<An1xButton> unisonOnBtn_;
     std::unique_ptr<An1xButton> unisonModelBtn_;
-    juce::Slider unisonVoicesSlider_;
-    juce::Slider unisonDetuneSlider_;
-    juce::Slider unisonSpreadSlider_;
+    MenuClickGuardSlider unisonVoicesSlider_;
+    MenuClickGuardSlider unisonDetuneSlider_;
+    MenuClickGuardSlider unisonSpreadSlider_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonVoicesAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonDetuneAttach_;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> unisonSpreadAttach_;

@@ -327,6 +327,34 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         check(controls == 5 && allKept, "Right-click and Alt-click keep FX, UNISON, ANALOG, mod wheel and ribbon values");
     }
 
+    // 9c. Right-click and Alt-click on panel knobs open the menu and keep the value
+    {
+        int sliders = 0;
+        bool allKept = true;
+        for (auto* child : ed.panel().getChildren()) {
+            auto* slider = dynamic_cast<juce::Slider*>(child);
+            if (slider == nullptr) continue;
+            ++sliders;
+            for (const int mods : { int(juce::ModifierKeys::rightButtonModifier),
+                                    juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier }) {
+                slider->setValue(slider->proportionOfLengthToValue(0.3), juce::sendNotificationSync);
+                const double before = slider->getValue();
+                const juce::Point<float> down(slider->getWidth() * 0.5f, slider->getHeight() * 0.5f);
+                const juce::Point<float> up = down.translated(20.0f, -20.0f);
+                const auto now = juce::Time::getCurrentTime();
+                auto event = [&](juce::Point<float> pos) {
+                    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys(mods),
+                                            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, slider, slider, now, down, now, 1, false);
+                };
+                slider->mouseDown(event(down));
+                slider->mouseDrag(event(up));
+                slider->mouseUp(event(up));
+                allKept = allKept && std::abs(slider->getValue() - before) < 1e-6;
+            }
+        }
+        check(sliders >= 12 && allKept, "Right-click and Alt-click keep the master, control and unison knob values");
+    }
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
