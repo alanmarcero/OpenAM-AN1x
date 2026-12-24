@@ -99,6 +99,20 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
               r1c == "Cutoff    " && r2c == "  +12" &&
               r1d == "Test Mode " && r2d == "V1.04",
               "AN1xLcdView::splitLcdRows preserves exact 10+5 DDRAM column spacing");
+
+        openan1x::AN1xLcd lcd;
+        auto write = [&lcd](bool rs, uint8_t v) {
+            lcd.onPortWrite(0xD3, uint8_t(v & 0x3Du));
+            lcd.onPortWrite(0xD6, uint8_t((v & 0xC2u) | (rs ? 0x04u : 0x00u)));
+            lcd.onPortWrite(0xD2, 0x20);
+            lcd.onPortWrite(0xD2, 0x00);
+        };
+        write(false, 0xC0); // DDRAM 0x40 is LCD character 10
+        write(true, 0x00);
+        write(true, 0x04);
+        const auto text = lcd.getText();
+        check(text.size() == 15 && text[10] == '\x08' && text[11] == '\x0C',
+              "CGRAM glyph codes 0 and 4 reach the LCD text as 0x08 and 0x0C");
     }
 
     // 3. Destructor safety: no stuck switches, spring-return pitch wheel, or ribbon on teardown

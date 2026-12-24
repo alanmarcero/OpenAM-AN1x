@@ -82,6 +82,7 @@ public:
         for (int i = 0; i < kNumChars; ++i) {
             uint8_t c = ddram_[kCharDdramAddr[i]];
             s[size_t(i)] = (c >= 0x20 && c < 0x7F) ? char(c) : ' ';
+            if (c < 0x10) s[size_t(i)] = char(c | 0x08u); // CGRAM glyph. The 0x08-0x0F alias keeps code 0 out of C strings.
         }
         return s;
     }
