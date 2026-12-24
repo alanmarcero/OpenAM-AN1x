@@ -291,6 +291,25 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
                                               juce::Time::getCurrentTime(), 1, false));
         const bool restored = (proc.apvts.getRawParameterValue("fx_enabled")->load() > 0.5f) == before;
         check(toggled && restored, "Schematic EFFECT click toggles fx_enabled cleanly via shared helper");
+
+        auto* modals = juce::ModalComponentManager::getInstance();
+        bool kept = true;
+        bool menus = true;
+        for (const auto pos : { ed.panel().getMdspStripRect().getCentre(), fxPt }) {
+            for (const int mods : { int(juce::ModifierKeys::rightButtonModifier),
+                                    juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier }) {
+                const float fxBefore = proc.apvts.getRawParameterValue("fx_enabled")->load();
+                const int modalsBefore = modals->getNumModalComponents();
+                ed.panel().mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),
+                                                      pos, juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                      &ed.panel(), &ed.panel(), juce::Time::getCurrentTime(), pos,
+                                                      juce::Time::getCurrentTime(), 1, false));
+                kept = kept && proc.apvts.getRawParameterValue("fx_enabled")->load() == fxBefore;
+                menus = menus && modals->getNumModalComponents() > modalsBefore;
+                juce::PopupMenu::dismissAllActiveMenus();
+            }
+        }
+        check(kept && menus, "Right-click and Alt-click on the MDSP strip and EFFECT box open the FX menu and keep fx_enabled");
     }
 
     // 9b. Right-click and Alt-click on switches, the mod wheel and the ribbon open the menu and keep the value
