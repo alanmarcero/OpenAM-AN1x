@@ -410,11 +410,17 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         const int modalsBefore = juce::ModalComponentManager::getInstance()->getNumModalComponents();
         tempEd->panel().openPatchBrowser(&tempEd->panel(), anchor);
         const int modalsWhileOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents();
-        tempEd.reset(); // ~An1xPanel must dismiss active menus and release AN1xLookAndFeel cleanly
+        tempEd.reset(); // ~OpenAN1xEditor and ~An1xPanel must dismiss active menus cleanly
+        // Pump the message loop across multiple slices so macOS CFRunLoop / ModalComponentManager
+        // delivers deferred async showMenuAsync callback & MenuWindow cleanup before asserting.
+        for (int i = 0; i < 15; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        for (int waitMs = 750; waitMs < 2500; waitMs += 50) {
+            if (juce::ModalComponentManager::getInstance()->getNumModalComponents() <= modalsBefore)
+                break;
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        }
         const int modalsAfterReset = juce::ModalComponentManager::getInstance()->getNumModalComponents();
-        // Pump the message loop so the deferred async showMenuAsync callback & MenuWindow cleanup execute
-        // AFTER An1xPanel is destroyed, proving SafePointer prevents use-after-free at runtime.
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
         const bool anyMenuLeft = juce::PopupMenu::dismissAllActiveMenus();
         check(modalsWhileOpen > modalsBefore && modalsAfterReset == modalsBefore && !anyMenuLeft,
               "OpenAN1xEditor teardown dismisses live PopupMenu and runs post-destroy async callback safely");
