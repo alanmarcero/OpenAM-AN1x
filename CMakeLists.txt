@@ -167,5 +167,8 @@ if(OPENAN1X_BUILD_PLUGIN)
         add_test(NAME an1x_ui_suite_checks COMMAND OpenAN1xShot --verify-ui)
         add_test(NAME an1x_stuck_notes COMMAND OpenAN1xShot --stuck-notes)
         set_tests_properties(an1x_stuck_notes PROPERTIES SKIP_RETURN_CODE 77)
+        add_test(NAME an1x_rom_search COMMAND OpenAN1xShot --rom-search)
+        set_tests_properties(an1x_rom_search PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT
+            "HOME=${CMAKE_CURRENT_BINARY_DIR}/rom_search_home;CFFIXED_USER_HOME=${CMAKE_CURRENT_BINARY_DIR}/rom_search_home")
     endif()
 endif()

@@ -1121,20 +1121,20 @@ void OpenAN1xProcessor::autoDiscoverAndLoadRom() {
         if (saved.existsAsFile() && loadRomFromFile(saved, false)) return;
     }
 
-    std::vector<juce::File> searchDirs = {
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-AN1x").getChildFile("ROMs"),
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAN1x").getChildFile("ROMs"),
-        juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
-        juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(),
+    // Search subfolders only in the ROM folders. A recursive walk of a large Downloads folder took minutes.
+    const std::pair<juce::File, bool> searchDirs[] = {
+        { juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAM-AN1x").getChildFile("ROMs"), true },
+        { juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("OpenAN1x").getChildFile("ROMs"), true },
+        { juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"), false },
+        { juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(), false },
     };
 
-    for (const auto& dir : searchDirs) {
+    for (const auto& [dir, recursive] : searchDirs) {
         if (!dir.isDirectory()) continue;
-        for (const auto& pattern : { "*AN1x*.bin", "*AN1X*.bin", "*an1x*.bin", "*AN1x*.zip", "*AN1X*.zip", "*an1x*.zip" }) {
-            auto files = dir.findChildFiles(juce::File::findFiles, true, pattern);
-            for (const auto& f : files) {
-                if (loadRomFromFile(f, false)) return;
-            }
+        auto files = dir.findChildFiles(juce::File::findFiles, recursive, "*AN1x*.bin;*AN1X*.bin;*an1x*.bin;*AN1x*.zip;*AN1X*.zip;*an1x*.zip");
+        std::stable_partition(files.begin(), files.end(), [](const juce::File& f) { return f.hasFileExtension("bin"); });
+        for (const auto& f : files) {
+            if (loadRomFromFile(f, false)) return;
         }
     }
 }
