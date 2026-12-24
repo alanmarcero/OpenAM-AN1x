@@ -99,8 +99,8 @@ void AN1xLcdView::drawDotChar(juce::Graphics& g, float x, float y, float cellW, 
 
     uint8_t rows[8] = {};
     const unsigned char uc = static_cast<unsigned char>(ch);
-    if (uc < 8) {
-        for (int r = 0; r < 8; ++r) rows[r] = state_.cgram[uc][size_t(r)];
+    if (uc < 0x10) {
+        for (int r = 0; r < 8; ++r) rows[r] = state_.cgram[uc & 7u][size_t(r)];
     }
     if (uc >= 0x20 && uc <= 0x7E) {
         for (int r = 0; r < 7; ++r) rows[r] = kFont5x7[uc - 0x20][r];
