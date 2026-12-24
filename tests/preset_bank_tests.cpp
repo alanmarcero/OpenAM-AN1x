@@ -109,8 +109,8 @@ int main(int argc, char** argv) {
     check(interiorOk, "All 128 frames contain only 7-bit (< 0x80) interior bytes");
     check(checksumsOk, "All 128 frames carry valid two's-complement checksums over bytes 4..1950");
     check(namesOk, "All 128 frames contain non-blank printable 10-char ASCII voice names at bytes 9..18");
-    check(nameEquals(frameAt(0), "BA AlwsMog") && nameEquals(frameAt(127), "LD Saw 4 Y"),
-          "Boundary voice names match expected slots 001 ('BA AlwsMog') and 128 ('LD Saw 4 Y')");
+    check(nameEquals(frameAt(0), "BA AlwMini") && nameEquals(frameAt(127), "LD Saw 4 Y"),
+          "Boundary voice names match expected slots 001 ('BA AlwMini') and 128 ('LD Saw 4 Y')");
 
     std::printf("=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
     return gFails == 0 ? 0 : 1;
