@@ -159,6 +159,7 @@ public:
     std::vector<double> ram;
     int32_t ptr = 0;
     int64_t n   = 0;
+    uint32_t noise_ = 1;
 
     // External I/O slots for the current sample pass
     double in[4][SLOTS_IO] = {};
@@ -343,6 +344,7 @@ public:
         haspx = haswl = false;
         ptr = 0;
         n = 0;
+        noise_ = 1;
         m_skip = 0;
         m_skipAlu = 0;
         m_flag = 0;
@@ -434,6 +436,7 @@ public:
                             if (hst <= st - 12) break;
                             if (hst <= st - CAPMIN) { cv = m_hist[i].v; break; }
                         }
+                        if (opArr[st].msrc == M_CAPTURE2) cv = noiseWord();
                         dq[qSlot] = { dst, cv };
                     }
                     if (fl & F_SOUT) {
@@ -598,6 +601,13 @@ private:
         return uint32_t(ptr + int32_t(slotOffset(s)) + older) & (RAM_WORDS - 1);
     }
 
+    // The AN1x microcode reads its noise generator through M_CAPTURE2, once for each voice, and scales it by the
+    // Noise level. Each read gives a new white noise word in the delay and table RAM range.
+    inline double noiseWord() {
+        noise_ = noise_ * 1664525u + 1013904223u;
+        return double(int16_t(noise_ >> 16)) * (SAT / 32768.0);
+    }
+
     inline double captured(double old, int st) const {
         for (int i = m_nhist; i-- > 0;) {
             if (m_hist[i].st <= st - 12) break;
@@ -743,8 +753,10 @@ private:
                     queueD(c, lfo[(page - 1) & 15]);
                     break;
                 case M_CAPTURE:
-                case M_CAPTURE2:
                     queueD(c, captured(bk[kMOff + c], st));
+                    break;
+                case M_CAPTURE2:
+                    queueD(c, noiseWord());
                     break;
                 default:
                     break;
