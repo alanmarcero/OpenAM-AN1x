@@ -1,6 +1,6 @@
 # OpenAM-AN1x
 
-Hardware-level emulator of the 1997 AN1x 10-voice Virtual Analog Control Synthesizer, built as a VST3, AU, LV2, and Standalone synthesizer plugin with JUCE 8. It executes the unmodified 1 MB AN1x v1.04 OS and Preset ROM on a cycle-accurate Hitachi HD6413002 (H8/3002 @ 16 MHz) CPU emulator, driving dual YSS236-F ("VOP3") 512-step VLIW synthesis DSPs at 44,100 Hz, the YSS233-F ("MDSP") stereo multi-effects bus, bit-banged HD44780 15-character backlit LCD, 8x8 front-panel switch matrix, firmware LED matrix, 16-channel 10-bit ADC, and 256 KB battery-backed CMOS SRAM.
+Hardware-level emulator of the 1997 AN1x 10-voice Virtual Analog Control Synthesizer, built as a VST3, AU, CLAP, LV2, and Standalone synthesizer plugin with JUCE 8. It executes the unmodified 1 MB AN1x v1.04 OS and Preset ROM on a cycle-accurate Hitachi HD6413002 (H8/3002 @ 16 MHz) CPU emulator, driving dual YSS236-F ("VOP3") 512-step VLIW synthesis DSPs at 44,100 Hz, the YSS233-F ("MDSP") stereo multi-effects bus, bit-banged HD44780 15-character backlit LCD, 8x8 front-panel switch matrix, firmware LED matrix, 16-channel 10-bit ADC, and 256 KB battery-backed CMOS SRAM.
 
 Unofficial independent hardware preservation project.
 
@@ -53,7 +53,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered AN1x
 
 ## Building from source
 
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DOPENAN1X_JUCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP and Standalone, plus AU on macOS and LV2 on Linux (`-DOPENAM_BUILD_CLAP=OFF` skips CLAP). JUCE 8.0.9 is fetched from GitHub unless `-DOPENAN1X_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -66,7 +66,7 @@ On Windows with LLVM `clang-cl`, Ninja, and `xwin`:
 .\build.ps1
 ```
 
-Outputs are written under `build/OpenAN1x_artefacts/Release/` (`VST3/OpenAM-AN1x.vst3`, `AU/OpenAM-AN1x.component` on macOS, `LV2/OpenAM-AN1x.lv2` on Linux, and `Standalone/OpenAM-AN1x`).
+Outputs are written under `build/OpenAN1x_artefacts/Release/` (`VST3/OpenAM-AN1x.vst3`, `CLAP/OpenAM-AN1x.clap`, `AU/OpenAM-AN1x.component` on macOS, `LV2/OpenAM-AN1x.lv2` on Linux, and `Standalone/OpenAM-AN1x`).
 
 ### Running tests and snapshot tool
 
