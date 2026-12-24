@@ -350,8 +350,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        // 42 px fits "A>B" in Verdana, the Windows default font.
-        abCopyBtn_.setBounds(r.removeFromLeft(42));
+        abCopyBtn_.setBounds(r.removeFromLeft(34));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
