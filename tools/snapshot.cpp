@@ -47,6 +47,15 @@ static OpenAN1xProcessor::UiSnapshot makeDemoSnapshot() {
     return s;
 }
 
+static std::vector<uint8_t> makeSynthRom() {
+    std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
+    // Valid big-endian H8/3002 reset vector -> 0x000100, where opcode 0x0180 (SLEEP) idles cleanly
+    synthRom[0] = 0x00; synthRom[1] = 0x00; synthRom[2] = 0x01; synthRom[3] = 0x00;
+    synthRom[0x100] = 0x01; synthRom[0x101] = 0x80;
+    std::memcpy(synthRom.data() + openan1x::AN1xBoard::kFactoryVoicesRomOffset, "TestFact01", 10);
+    return synthRom;
+}
+
 static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor& ed) {
     // 1. Hardware 6-position wafer switch latching, reset clearing & active-low readback at 0x680000
     {
@@ -484,12 +493,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
 
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
-        std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
-        // Valid big-endian H8/3002 reset vector -> 0x000100, where opcode 0x0180 (SLEEP) idles cleanly
-        synthRom[0] = 0x00; synthRom[1] = 0x00; synthRom[2] = 0x01; synthRom[3] = 0x00;
-        synthRom[0x100] = 0x01; synthRom[0x101] = 0x80;
-        std::memcpy(synthRom.data() + openan1x::AN1xBoard::kFactoryVoicesRomOffset, "TestFact01", 10);
-
+        const auto synthRom = makeSynthRom();
         const juce::File tmpRom = juce::File::createTempFile(".an1x_test.bin");
         const bool wroteRom = tmpRom.replaceWithData(synthRom.data(), synthRom.size());
         bool romResetFlowOk = false;
@@ -1131,6 +1135,59 @@ static void verifyStuckNotes(const juce::File& rom) {
     }
 }
 
+// ctest runs this with HOME set to a scratch folder named rom_search_home. It deletes only the files it names.
+static int verifyRomSearch() {
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+    if (home.getFileName() != "rom_search_home") {
+        std::printf("SKIP: --rom-search runs only with HOME set to a scratch folder named rom_search_home\n");
+        return 77;
+    }
+    const auto downloads = home.getChildFile("Downloads");
+    for (int d = 0; d < 200; ++d)
+        for (int f = 0; f < 100; ++f)
+            downloads.getChildFile("folder" + juce::String(d)).getChildFile("file" + juce::String(f)).create();
+
+    const double start = juce::Time::getMillisecondCounterHiRes();
+    auto proc = std::make_unique<OpenAN1xProcessor>();
+    const double ms = juce::Time::getMillisecondCounterHiRes() - start;
+    std::printf("[INFO] Instance creation with no ROM and 20,000 files in 200 Downloads folders: %.0f ms\n", ms);
+    check(ms < 1000.0 && !proc->getUiSnapshot().romLoaded, "Instance creation with no ROM and a large Downloads folder takes under 1 s");
+    proc.reset();
+
+    // Each ROM is the only one present while a new instance searches, and is deleted afterwards.
+    const auto rom = makeSynthRom();
+    const auto loadsFrom = [&rom](const juce::File& file) {
+        juce::MemoryBlock data(rom.data(), rom.size());
+        if (file.hasFileExtension("zip")) {
+            juce::ZipFile::Builder zip;
+            zip.addEntry(new juce::MemoryInputStream(rom.data(), rom.size(), false), 0, "AN1x.bin", juce::Time());
+            juce::MemoryOutputStream out(data, false);
+            zip.writeToStream(out, nullptr);
+        }
+        file.getParentDirectory().createDirectory();
+        file.replaceWithData(data.getData(), data.getSize());
+        const bool loaded = OpenAN1xProcessor().getUiSnapshot().romFilename == file.getFileName();
+        file.deleteFile();
+        return loaded;
+    };
+    const auto config = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                            .getChildFile("OpenAM-AN1x").getChildFile("rom_path.txt");
+    const auto savedRom = home.getChildFile("saved.bin");
+    config.getParentDirectory().createDirectory();
+    config.replaceWithText(savedRom.getFullPathName());
+    check(loadsFrom(savedRom), "A ROM at the saved path loads");
+    config.deleteFile();
+    const auto documents = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    check(loadsFrom(documents.getChildFile("OpenAM-AN1x/ROMs/v104/AN1x-docs.bin")), "A ROM in a Documents/OpenAM-AN1x/ROMs subfolder loads");
+    check(loadsFrom(documents.getChildFile("OpenAN1x/ROMs/an1x-legacy.zip")), "A zipped ROM in Documents/OpenAN1x/ROMs loads");
+    check(loadsFrom(downloads.getChildFile("AN1X-downloads.bin")), "A ROM in Downloads loads");
+    check(!loadsFrom(downloads.getChildFile("folder199/AN1x-nested.bin")), "A ROM in a Downloads subfolder is not searched for");
+    check(loadsFrom(juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("an1x-exe.bin")),
+          "A ROM in the executable folder loads");
+    std::printf("OpenAN1xShot --rom-search: %s (%d failures)\n", gFails == 0 ? "PASS" : "FAIL", gFails);
+    return gFails == 0 ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
 #if JUCE_LINUX
     juce::JUCEApplicationBase::createInstance = []() -> juce::JUCEApplicationBase* { return nullptr; };
@@ -1168,6 +1225,8 @@ int main(int argc, char** argv) {
             ++positional;
         }
     }
+
+    if (argc > 1 && std::strcmp(argv[1], "--rom-search") == 0) return verifyRomSearch();
 
     if (argc > 1 && std::strcmp(argv[1], "--stuck-notes") == 0) {
         const char* romPath = std::getenv("OPENAN1X_TEST_ROM");
