@@ -5,7 +5,7 @@
 - **File:** `Alan_M_AN1x_Bank_A.syx`
 - **Author:** Alan Marcero
 - **Size:** 249,984 bytes (128 × 1,953-byte AN1x OS v1.04 User Voice Bulk Dump frames)
-- **SHA-256:** `4055b99a5f564779e49febdce22556e7cf747d38ef5e29e3c0460dcd0a232d55`
+- **SHA-256:** `bf986bbdd45207ba43a4908ac3aaaf89ac595149463b472b61071ccb616544b1`
 - **Patches:** 128 total (65 Bass, 54 Lead, 9 Pluck)
   - **Slots 001–100 (`0x00`–`0x63`):** 100 Phatty Rev1 patches (single-scene, concert-pitch tuned)
   - **Slots 101–128 (`0x64`–`0x7F`):** 28 Prophet '08 dual-layer Stack patches (dual Scene 1 + Scene 2 where Layer B is audible; 5 stacks with a silent Layer B use single-scene)
