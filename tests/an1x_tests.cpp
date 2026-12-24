@@ -543,8 +543,71 @@ int main(int argc, char** argv) {
         // Regression AN1x-F4: DC blocker pole 0.9992879 at 44.1 kHz equals 5.00 Hz
         const double dcFc = -AN1xBoard::kInternalSr * std::log(0.9992879) / (2.0 * 3.14159265358979323846);
         check(std::fabs(dcFc - 5.0) < 0.01, "AN1xBoard 5 Hz DC blocker pole matches 44.1 kHz within 0.01 Hz");
+
+        // Regression AN1X-006: the Noise mixer input is white noise, not a copy of the oscillator signal
+        {
+            AN1xBoard nzBoard;
+            nzBoard.loadRom(romData.data(), romData.size());
+            nzBoard.bootToReady(265000);
+            float nl = 0.0f, nr = 0.0f;
+            const auto renderNote = [&](uint8_t program, int samples) {
+                for (uint8_t pc : { uint8_t(program ^ 1u), program }) { // another program first, so the voice reloads from SRAM
+                    const uint8_t msg[2] = { 0xC0, pc };
+                    nzBoard.sendMidiMessage(msg, 2);
+                    for (int i = 0; i < 22050; ++i) nzBoard.stepSample48k(nl, nr);
+                }
+                const uint8_t on[3] = { 0x90, 60, 100 }, off[3] = { 0x80, 60, 0 };
+                nzBoard.sendMidiMessage(on, 3);
+                std::vector<double> out;
+                for (int i = 0; i < samples; ++i) {
+                    nzBoard.stepSample48k(nl, nr);
+                    out.push_back(double(nl));
+                }
+                nzBoard.sendMidiMessage(off, 3);
+                for (int i = 0; i < 22050; ++i) nzBoard.stepSample48k(nl, nr);
+                return out;
+            };
+            const auto finitePeak = [](const std::vector<double>& x) {
+                double peak = 0.0;
+                for (double v : x) peak = std::isfinite(v) ? std::max(peak, std::fabs(v)) : 99.0;
+                return peak;
+            };
+
+            int noisy = 0, sane = 0;
+            for (int v = 0; v < 128; ++v) {
+                uint8_t raw[AN1xBoard::kVoiceSramSize]{};
+                nzBoard.readFactoryVoice(v, raw);
+                const int level = std::max(raw[0x0368u + 0x2Cu], raw[0x03DCu + 0x2Cu]);
+                if (level == 0) continue;
+                ++noisy;
+                const double peak = finitePeak(renderNote(uint8_t(v), 22050));
+                std::printf("  Factory voice %03d (Noise %d): peak %.3f\n", v + 1, level, peak);
+                if (peak > 0.01 && peak < 0.99) ++sane;
+            }
+            check(noisy > 0 && sane == noisy, "Factory voices that use Noise render finite, below full scale and not silent");
+
+            // Voice 047 scene 1 with VCO1 and VCO2 off, Noise 127 and cutoff 127, without effects
+            const uint32_t scene = 46u * AN1xBoard::kVoiceSramSize + 0x0368u;
+            const std::pair<uint32_t, uint8_t> edits[] = { { 0x29, 0 }, { 0x2A, 0 }, { 0x2C, 127 }, { 0x33, 127 } };
+            for (const auto& [offset, value] : edits) nzBoard.writeSram(scene + offset, value);
+            nzBoard.setEffectsEnabled(false);
+            const auto note = renderNote(46, 66150);
+            const std::vector<double> cap(note.begin() + 22050, note.end());
+            // Power flatness over 100..8000 Hz is about 0.56 for white noise and near 0 for a pitched tone.
+            double logSum = 0.0, sum = 0.0;
+            int bins = 0;
+            for (double hz = 100.0; hz < 8000.0; hz += 25.0, ++bins) {
+                const double p = std::pow(dftMag(cap, AN1xBoard::kInternalSr, hz), 2.0) + 1e-30;
+                logSum += std::log(p);
+                sum += p;
+            }
+            const double flatness = std::exp(logSum / bins) / (sum / bins);
+            const double peak = finitePeak(cap);
+            std::printf("  Noise-only voice 047: power flatness %.3f over 100..8000 Hz, peak %.3f\n", flatness, peak);
+            check(flatness > 0.4 && peak > 0.01 && peak < 0.99, "The Noise mixer input renders white noise");
+        }
     }
 
-    std::printf("\n=== Summary: %s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
+    std::printf("\n=== Summary:%s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
     return gFails == 0 ? 0 : 1;
 }
