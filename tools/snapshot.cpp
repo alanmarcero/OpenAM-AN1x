@@ -378,6 +378,15 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
               "SoftClip is transparent at -6 dBFS and stays at the ceiling at +6 dBFS");
     }
 
+    // 9g. Validators and test hosts stay out of the last-session file
+    {
+        check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+                  && suite::LastSessionState::isPluginHelperProcessName("pluginval")
+                  && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+                  && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
+              "Validators and test hosts do not write the last-session file");
+    }
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
