@@ -117,7 +117,19 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
     factoryBtn_ = std::make_unique<An1xButton>("FACTORY", An1xButton::Style::UtilitySwitch);
     factoryBtn_->setTooltip("Restore all 128 Factory Voices & Patterns into SRAM");
-    factoryBtn_->onClick = [this] { processor_.triggerFactoryReset(); syncFromProcessor(); };
+    factoryBtn_->onClick = [this] {
+        juce::Component::SafePointer<An1xPanel> safeThis(this);
+        juce::AlertWindow::showAsync(
+            juce::MessageBoxOptions::makeOptionsOkCancel(juce::MessageBoxIconType::WarningIcon, "Restore Factory Set",
+                                                         "Replace all 128 voices and patterns in SRAM with the factory set?",
+                                                         "Restore", "Cancel", this),
+            [safeThis](int result) {
+                if (safeThis == nullptr || safeThis->shuttingDown_ || result != 1) return;
+                safeThis->processor_.triggerFactoryReset();
+                safeThis->syncFromProcessor();
+            });
+    };
+    factoryBtn_->onRightClick = [] {}; // A menu click must not start the reset.
     addAndMakeVisible(*factoryBtn_);
 
     diagBtn_ = std::make_unique<An1xButton>("TEST", An1xButton::Style::UtilitySwitch);
