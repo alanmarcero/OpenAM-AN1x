@@ -914,6 +914,41 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         ed.toggleDeepEditorOverlay();
         ed.toggleDeepEditorOverlay();
     }
+
+    // 15. The longest release through the MDSP delay and reverb at their maximums falls below -60 dBFS within the tail.
+    {
+        const double tail = proc.getTailLengthSeconds();
+        const double sr = openan1x::MdspEffects::kSampleRate;
+        openan1x::MdspEffects fx;
+        openan1x::MdspEffects::Params fxp;
+        fxp.delayType = 4; // Tempo: 4 beats at 120 BPM plus 20 % is clipped to the 1.486 s delay buffer.
+        fxp.delayTime = 10;
+        fxp.delayTimeC = 84;
+        fxp.delayTimeR = 84;
+        fxp.delayFb = 198;
+        fxp.delayLvl = 127;
+        fxp.revType = 3; // Room 1 rings longest of the 8 reverb types.
+        fxp.revTime = 69;
+        fxp.revLvl = 127;
+        fx.setParams(fxp);
+        // 178 cycles fit into the 65,536-sample delay loop, so the echoes add in phase.
+        const double hz = 178.0 * sr / 65536.0;
+        // With the ROM, AEG Release 127 falls 60 dB in 71.6 s.
+        const double releasePerSample = std::log(1.0e-3) / (71.6 * sr);
+        const int noteOff = int(2.0 * sr);
+        const int total = int((2.0 + tail + 5.0) * sr);
+        int lastLoud = 0;
+        for (int s = 0; s < total; ++s) {
+            const double env = s < noteOff ? 1.0 : std::exp(releasePerSample * (s - noteOff));
+            const auto x = float(env * std::sin(2.0 * juce::MathConstants<double>::pi * hz * s / sr));
+            float l = 0.0f, r = 0.0f;
+            fx.processSample(x, x, l, r);
+            if (std::max(std::abs(l), std::abs(r)) >= 1.0e-3f) lastLoud = s;
+        }
+        const double ring = (lastLoud - noteOff) / sr;
+        std::printf("Tail: output falls below -60 dBFS %.1f s after note-off; tail %.0f s\n", ring, tail);
+        check(ring < tail, "The longest release through the MDSP delay and reverb at maximum ends within the tail");
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {

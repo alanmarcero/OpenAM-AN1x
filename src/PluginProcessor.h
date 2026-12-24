@@ -113,7 +113,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    // AEG Release 127 (60 dB in 71.6 s) through the MDSP delay and reverb at maximum ends 125.1 s after note-off.
+    double getTailLengthSeconds() const override { return 130.0; }
 
     int getNumPrograms() override { return 128; }
     int getCurrentProgram() override;
