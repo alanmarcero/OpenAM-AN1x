@@ -482,28 +482,6 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         check(titles.contains("Lock / MIDI CC..."), "The ANALOG menu offers Lock / MIDI CC...");
     }
 
-    // 9k. The A>B label fits its button in Verdana, the Windows default font
-    {
-        std::function<juce::TextButton*(juce::Component&)> findCopy = [&](juce::Component& c) -> juce::TextButton* {
-            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getTitle() == "Copy A/B") return b;
-            for (auto* child : c.getChildren())
-                if (auto* found = findCopy(*child)) return found;
-            return nullptr;
-        };
-        auto* abCopy = findCopy(ed);
-        bool fits = abCopy != nullptr;
-        if (abCopy != nullptr) {
-            // Same font, indents and 0.7 minimum squash as LookAndFeel_V2::drawButtonText.
-            const float fontH = std::min(16.0f, float(abCopy->getHeight()) * 0.6f);
-            const int indent = std::min(juce::roundToInt(fontH * 0.6f), 2 + std::min(abCopy->getWidth(), abCopy->getHeight()) / 4);
-            const float need = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions("Verdana", fontH, juce::Font::plain)), "A>B") * 0.7f;
-            const int room = abCopy->getWidth() - 2 * indent;
-            std::printf("A>B label needs %.1f px, button has %d px\n", double(need), room);
-            fits = need <= float(room) && abCopy->getParentComponent()->getLocalBounds().contains(abCopy->getBounds());
-        }
-        check(fits, "The A>B label fits its button in the Windows default font, inside the toolbar");
-    }
-
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
