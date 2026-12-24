@@ -396,6 +396,26 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
     }
 #endif
 
+    // 9h. The LIM button is lit only while the limiter is on
+    {
+        std::function<juce::TextButton*(juce::Component&)> findLim = [&](juce::Component& c) -> juce::TextButton* {
+            if (auto* b = dynamic_cast<juce::TextButton*>(&c); b != nullptr && b->getTitle() == "Safety Limiter") return b;
+            for (auto* child : c.getChildren())
+                if (auto* found = findLim(*child)) return found;
+            return nullptr;
+        };
+        auto* lim = findLim(ed);
+        bool litOnlyWhenOn = lim != nullptr;
+        for (int i = 0; litOnlyWhenOn && i < 4; ++i) { // four clicks cycle back to the starting mode
+            const auto colourBefore = lim->findColour(juce::TextButton::buttonColourId);
+            const bool wasOff = lim->getButtonText() == "LIM:-";
+            lim->onClick();
+            const bool isOff = lim->getButtonText() == "LIM:-";
+            litOnlyWhenOn = (lim->findColour(juce::TextButton::buttonColourId) != colourBefore) == (wasOff != isOff);
+        }
+        check(litOnlyWhenOn, "LIM button colour changes exactly when a click turns the limiter on or off");
+    }
+
     // 10. ROM-loaded editRotaryPos_ synchronization across loadRomFromFile, factoryReset, diagMode, and setStateInformation
     {
         std::vector<uint8_t> synthRom(openan1x::AN1xBoard::kRomSize, 0x00);
