@@ -135,6 +135,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     diagBtn_ = std::make_unique<An1xButton>("TEST", An1xButton::Style::UtilitySwitch);
     diagBtn_->setTooltip("Boot AN1x Factory Diagnostic Test Mode (0 + - + +)");
     diagBtn_->onClick = [this] { processor_.triggerDiagnosticMode(); syncFromProcessor(); };
+    diagBtn_->onRightClick = [] {}; // A menu click must not start the test mode.
     addAndMakeVisible(*diagBtn_);
 
     chordBtn_ = std::make_unique<An1xButton>("CHORD", An1xButton::Style::UtilitySwitch);
@@ -251,6 +252,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     storeBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
     storeBtn_->setTooltip("Store Voice to Battery-Backed SRAM");
     bindHardwareSwitch(storeBtn_, SwitchId::Store);
+    storeBtn_->onRightClick = [] {}; // A menu click must not start a store job.
     addAndMakeVisible(*storeBtn_);
 
     arpSeqBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
