@@ -48,7 +48,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered AN1x
 - Front-panel **ANALOG UNISON** ensemble module (`UNISON`, `CLASSIC` / `ANALOG 60%` / `ANALOG FULL` circuit selector with right-click ZDF Body Anchor and Vintage Drift menu, `VOICES` 2–12, `DETUNE` 0–50 ct, and `SPREAD` 0–100%).
 - Unified matte-black display bezel combining the 4×2 color-coded **KNOB PARAMETER GROUP** switches with an authentic wide-landscape transreflective sage-green 10+5 dot-matrix HD44780 LCD (preserving exact DDRAM spacing and 11-segment Knob Data Graph) and a clickable full-width YSS233 MDSP effects readout bar.
 - **PROGRAM CHANGE** 4×3 numeric keypad, 2×2 performance switches (`PORTAMENTO`, silver-cap `LAYER`, `STORE`, `ARPEGGIO/SEQ`), latching 6-position **Edit Rotary** selector (`VOICE SCENE SETUP` through `UTIL SETUP`), and clickable `VCO -> MIX/VCF -> VCA -> EFFECT` signal-flow schematic.
-- Authentic bottom-left sculpted performance bay housing the horizontal recessed **X / Z Ribbon Controller** directly above narrow ribbed cylindrical **Pitch Bend** and **Modulation** wheels, paired with a playable 61-key C2–C7 synthesizer keyboard.
+- Authentic bottom-left sculpted performance bay housing the horizontal recessed **X / Z Ribbon Controller** directly above narrow ribbed cylindrical **Pitch Bend** and **Modulation** wheels, paired with a playable 61-key C1–C6 synthesizer keyboard.
 - Slim top studio bar with live Dual-VOP3 oscilloscope, 10-voice activity LEDs, 16-segment stereo L/R peak meters, clickable 128-voice browser with `<` / `>` stepping, **LOAD ROM**, **FACTORY**, **TEST**, **CHORD**, **FX ON**, and **PANIC**.
 
 ## Building from source

@@ -7,13 +7,13 @@
 
 namespace an1xui {
 
-// Photorealistic 3D 61-key AN1x synthesizer keyboard (C2..C7, MIDI 36..96)
+// Photorealistic 3D 61-key AN1x synthesizer keyboard (C1..C6, MIDI 36..96)
 class An1xKeyboard : public juce::Component,
                      private juce::MidiKeyboardStateListener,
                      private juce::AsyncUpdater {
 public:
-    static constexpr int kLowestNote  = 36; // C2
-    static constexpr int kHighestNote = 96; // C7 (61 keys: 36 white, 25 black)
+    static constexpr int kLowestNote  = 36; // C1
+    static constexpr int kHighestNote = 96; // C6 (61 keys: 36 white, 25 black)
 
     explicit An1xKeyboard(juce::MidiKeyboardState& state);
     ~An1xKeyboard() override;
