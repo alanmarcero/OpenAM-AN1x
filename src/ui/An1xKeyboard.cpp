@@ -27,7 +27,7 @@ bool An1xKeyboard::isBlackKey(int note) {
 }
 
 juce::Rectangle<float> An1xKeyboard::getKeyRect(int note) const {
-    constexpr int kNumWhiteKeys = 36; // C2..C7 inclusive
+    constexpr int kNumWhiteKeys = 36; // C1..C6 inclusive
     const float w = float(getWidth());
     const float h = float(getHeight());
     const float whiteW = w / float(kNumWhiteKeys);
@@ -159,7 +159,7 @@ void An1xKeyboard::paint(juce::Graphics& g) {
 
         // Subtle etched octave mark on every C
         if ((n % 12) == 0) {
-            const int octNum = (n / 12) - 1;
+            const int octNum = (n / 12) - 2; // The AN1x names MIDI 60 C3.
             g.setColour(down ? juce::Colour(0xFF15453C) : juce::Colour(0xFF83868A));
             g.setFont(fontCondensed(8.8f));
             g.drawText("C" + juce::String(octNum),
