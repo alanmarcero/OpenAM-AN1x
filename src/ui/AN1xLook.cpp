@@ -41,9 +41,9 @@ static constexpr std::array<EditMenuRowSpec, 6> kEditMenuRows = {{
     { "VOICE", Palette::kBandTeal,   "SCENE SETUP" },
     { "VOICE", Palette::kBandTeal,   "COMMON"      },
     { "VOICE", Palette::kBandTeal,   "FREE EG"     },
-    { "VOICE", Palette::kBandTeal,   "ARP / SEQ"   },
+    { "VOICE", Palette::kBandTeal,   "ARPEGGIO/SEQ" },
     { "SEQ",   Palette::kLogoGoldHi, "EDIT / SETUP" },
-    { "UTIL",  Palette::kSilkMuted,  "SETUP"       },
+    { "UTILITY", Palette::kSilkMuted, "SETUP"      },
 }};
 
 } // namespace

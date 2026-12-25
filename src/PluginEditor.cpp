@@ -22,8 +22,8 @@ struct GroupTileSpec {
 static constexpr std::array<GroupTileSpec, 8> kGroupTiles = {{
     { "SYNC/FM", SwitchId::SyncFm, 1, Palette::kBandSyncBlue, Palette::kSilkWhite },
     { "PEG/LFO", SwitchId::PtLfo,  0, Palette::kBandDark,     Palette::kSilkWhite },
-    { "VCO 1",   SwitchId::Vco1,   2, Palette::kBandBlue,     Palette::kSilkWhite },
-    { "VCO 2",   SwitchId::Vco2,   3, Palette::kBandBlue,     Palette::kSilkWhite },
+    { "VCO1",    SwitchId::Vco1,   2, Palette::kBandBlue,     Palette::kSilkWhite },
+    { "VCO2",    SwitchId::Vco2,   3, Palette::kBandBlue,     Palette::kSilkWhite },
     { "VCF",     SwitchId::Vcf,    5, Palette::kBandTeal,     Palette::kSilkDark  },
     { "MIX/VCF", SwitchId::MixVcf, 4, Palette::kBandTeal,     Palette::kSilkDark  },
     { "VCA",     SwitchId::Vca,    6, Palette::kBandWhite,    Palette::kSilkDark  },
@@ -62,7 +62,7 @@ struct KeypadSpec {
 
 static constexpr std::array<KeypadSpec, 12> kKeypadSpecs = {{
     { "7", "VWX",    "",          SwitchId::Ten7  },
-    { "8", "YZ,.",   "",          SwitchId::Ten8  },
+    { "8", "YZ\xE2\x90\xA3", "",          SwitchId::Ten8  },
     { "9", "OTHERS", "",          SwitchId::Ten9  },
     { "4", "MNO",    "",          SwitchId::Ten4  },
     { "5", "PQR",    "",          SwitchId::Ten5  },
@@ -1385,7 +1385,7 @@ void An1xPanel::drawKeypadAndPerfLegends(juce::Graphics& g) const {
         if (spec.topLegend[0] != '\0') {
             g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.84f));
             g.setFont(fontCondensed(8.0f));
-            g.drawText(spec.topLegend, int(b.getX() - 4.0f), int(b.getY() - 11.5f),
+            g.drawText(juce::String::fromUTF8(spec.topLegend), int(b.getX() - 4.0f), int(b.getY() - 11.5f),
                        int(b.getWidth() + 8.0f), 10, juce::Justification::centred);
         }
         if (spec.botLegend[0] != '\0') {
