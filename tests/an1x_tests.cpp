@@ -346,7 +346,8 @@ int main(int argc, char** argv) {
         yss.pass();
         check(yss.m_ovf, "YSS236Core pass() still sets m_ovf on class 2/3 cmp with clamp == 0 overflow");
 
-        // Regression AN1X-004: YSS236Core clamp0 wrap to M_RESULT / F_TW_ALU and CTL 0x008C m_ovf-only skip.
+        // Regression AN1X-004 & AN1X-005: YSS236Core clamp0 wrap to M_RESULT / F_TW_ALU, CTL 0x008C m_ovf-only skip,
+        // M_LFO direct page addressing, and Vop3Dsp reg 0x25 bit 0x0400 channel coupling.
         {
             const bool kSlowModes[2] = { false, true };
             std::for_each(std::begin(kSlowModes), std::end(kSlowModes), [](bool forceSlow) {
@@ -363,14 +364,21 @@ int main(int argc, char** argv) {
                 c.prog[2][3] = 0x40C0u;
                 c.prog[2][4] = 0x4000u;
                 c.setCoef(2, 0x4000u);
+                c.prog[471][1] = forceSlow ? 0x2000u : 0u;
+                c.prog[471][2] = uint16_t((2u << 13) | (10u << 7));
                 c.decodeAll();
                 c.reset();
 
                 c.bank_[Yss236Core::kROff + 1] = -40.0;
+                c.lfo[13] = -99.0;
+                c.lfo[14] = 42.5;
                 c.pass();
                 check(c.bank_[Yss236Core::kROff + 3] == 0.0,
                       forceSlow ? "YSS236 stepSlow CTL 0x008C skips when m_flag < 0 without m_ovf"
                                 : "YSS236 pass() CTL 0x008C skips when m_flag < 0 without m_ovf");
+                check(std::fabs(c.bank_[Yss236Core::kMOff + 10] - 42.5) < 1e-9,
+                      forceSlow ? "YSS236 stepSlow M_LFO on page 14 reads lfo[14]"
+                                : "YSS236 pass() M_LFO on page 14 reads lfo[14]");
 
                 c.bank_[Yss236Core::kROff + 1] = 100.0;
                 c.bank_[Yss236Core::kMOff + 1] = 30.0;
@@ -382,6 +390,14 @@ int main(int argc, char** argv) {
                                 : "YSS236 pass() wraps M_RESULT and F_TW_ALU on clamp0 and runs CTL 0x008C on m_ovf");
             });
 
+            Vop3Dsp vop;
+            vop.reset();
+            vop.writeReg(vop3reg::SELECT, 15); vop.writeReg(vop3reg::LFO_DIRECTION, 0x1000u);
+            vop.writeReg(vop3reg::SELECT, 0);  vop.writeReg(vop3reg::LFO_WAVE, 0x0400u); vop.writeReg(vop3reg::LFO_DIRECTION, 0x02AAu);
+            vop.runSample();
+            const double expCh0 = double(0x1000 + 0x02AA) * (Yss236Core::RANGE / 32768.0);
+            check(std::fabs(vop.core.lfo[0] - expCh0) < 1e-9,
+                  "Vop3Dsp reg 0x25 bit 0x0400 couples channel (n-1)&15 key pitch into channel n bend/tune");
         }
 
         // Regression AN1x-F2: MdspEffects Variation 6-14, Delay modes 0-4, Reverb 0-7, Connect routing, and EQ biquads
@@ -636,7 +652,7 @@ int main(int argc, char** argv) {
             }
             check(noisy > 0 && sane == noisy, "Factory voices that use Noise render finite, below full scale and not silent");
 
-            // Regression AN1X-004 on booted ROM (Voice 047 Scene 1, dry)
+            // Regression AN1X-004 & AN1X-005 on booted ROM (Voice 047 Scene 1, dry)
             nzBoard.setEffectsEnabled(false);
             const uint32_t sc47 = 46u * AN1xBoard::kVoiceSramSize + 0x0368u;
             std::array<uint32_t, AN1xBoard::kSceneSize> scIdx{};
@@ -678,6 +694,61 @@ int main(int argc, char** argv) {
                 std::printf("  %s: sub/f0 = %.1f dB\n", wc.label, subDb);
                 check(subDb < -35.0, wc.label);
             });
+
+            restoreSc47();
+            nzBoard.writeSram(sc47 + 0x17u, 1);
+            nzBoard.writeSram(sc47 + 0x29u, 127);
+            nzBoard.writeSram(sc47 + 0x2Au, 0);
+            nzBoard.writeSram(sc47 + 0x33u, 82);
+            nzBoard.writeSram(sc47 + 0x0Bu, 95);
+            nzBoard.writeSram(sc47 + 0x0Eu, 95);
+            const auto base47 = renderNote(46, 33075);
+            const auto maxAbsDiff = [](const std::vector<double>& a, const std::vector<double>& b) {
+                return std::transform_reduce(a.begin() + 4410, a.end(), b.begin() + 4410, 0.0,
+                                             [](double x, double y) { return std::max(x, y); },
+                                             [](double x, double y) { return std::fabs(x - y); });
+            };
+
+            nzBoard.writeSram(sc47 + 0x1Fu, 127);
+            const auto pmd47 = renderNote(46, 33075);
+            nzBoard.writeSram(sc47 + 0x1Fu, 0);
+            nzBoard.writeSram(sc47 + 0x39u, 127);
+            const auto fmd47 = renderNote(46, 33075);
+            nzBoard.writeSram(sc47 + 0x39u, 64);
+            nzBoard.writeSram(sc47 + 0x41u, 127);
+            const auto amd47 = renderNote(46, 33075);
+            nzBoard.writeSram(sc47 + 0x41u, 64);
+            nzBoard.writeSram(sc47 + 0x1Cu, 127);
+            nzBoard.writeSram(sc47 + 0x1Du, 4);
+            const auto lfo2Pwm47 = renderNote(46, 33075);
+            nzBoard.writeSram(sc47 + 0x1Cu, 64);
+            nzBoard.writeSram(sc47 + 0x1Du, 0);
+
+            check(maxAbsDiff(pmd47, base47) > 0.05, "AN1X-005 LFO1 Pmod Depth modulates oscillator pitch");
+            check(maxAbsDiff(fmd47, base47) > 0.03, "AN1X-005 LFO1 Fmod Depth modulates filter cutoff");
+            check(maxAbsDiff(amd47, base47) > 0.05, "AN1X-005 LFO1 Amod Depth modulates amplifier level");
+            check(maxAbsDiff(lfo2Pwm47, base47) > 0.03, "AN1X-005 and AN1X-c18 LFO2 PWM modulates pulse width");
+
+            nzBoard.setHostSampleRate(AN1xBoard::kInternalSr);
+            const uint8_t pc45[2] = { 0xC0, 45 }, pc46[2] = { 0xC0, 46 };
+            const uint8_t pbUp[3] = { 0xE0, 0x7F, 0x7F }, pbCtr[3] = { 0xE0, 0x00, 0x40 };
+            const uint8_t on60[3] = { 0x90, 60, 100 }, off60[3] = { 0x80, 60, 0 };
+            std::vector<float> tmpL(26460, 0.0f), tmpR(26460, 0.0f);
+            nzBoard.sendMidiMessage(pc45, 2);
+            nzBoard.renderAudio(tmpL.data(), tmpR.data(), 22050);
+            nzBoard.sendMidiMessage(pc46, 2);
+            nzBoard.renderAudio(tmpL.data(), tmpR.data(), 22050);
+            nzBoard.sendMidiMessage(pbUp, 3);
+            nzBoard.renderAudio(tmpL.data(), tmpR.data(), 4410);
+            nzBoard.sendMidiMessage(on60, 3);
+            nzBoard.renderAudio(tmpL.data(), tmpR.data(), 26460);
+            std::vector<double> bentTail(tmpL.begin() + 8820, tmpL.end());
+            nzBoard.sendMidiMessage(off60, 3);
+            nzBoard.sendMidiMessage(pbCtr, 3);
+            nzBoard.renderAudio(tmpL.data(), tmpR.data(), 22050);
+            const double mD4 = dftMag(bentTail, AN1xBoard::kInternalSr, 293.664768);
+            const double mC4 = dftMag(bentTail, AN1xBoard::kInternalSr, 261.625565);
+            check(mD4 > mC4 * 5.0, "AN1X-005 and AN1X-c4 MIDI Pitch Bend +8191 bends C4 up +2 semitones to D4");
 
             std::for_each(scIdx.begin(), scIdx.end(), [&](uint32_t i) { nzBoard.writeSram(sc47 + i, origSc47[i]); });
 

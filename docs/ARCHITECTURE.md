@@ -39,9 +39,9 @@ Each VOP3 executes a 512-step VLIW microcode pass once per sample at the AN1x ma
    - `w2[1]` (`idxw2`) writes signed 12-bit `idxA = floor(yMod * 16.0)` for `sine` and `clipper`, and pairs with `TFRAC` (`w1[14]`) to store `frac(y * 16.0)` for `MEM=2`/`MEM=4` two-point linear interpolation across the 4097-word soft clipper in the 4-pole ladder VCF.
    - `w2[3]` adds `idxA`, `w2[4]` adds `idxB`, `w2[5]` selects absolute table addressing (`TBL`), and `w2[6]` masks `idxA & 0x0FFF` for `exp`.
 4. **Hard-Sync Conditional ALU Skip (`CTL 0x008C`):** Steps `04A..0A8` execute `MEM=2` table transfers normally on `st + 1` while skipping ALU/register writes unless the master oscillator phase wrapped.
-5. **Per-Voice Pitch/Portamento Smoothers & `M_LFO` Page Offset:**
-   - `M_LFO` reads LFO channel `(page - 1) & 15` (whereas `M_EG` reads `page`).
-   - Channels with `reg 0x2A == 0` operate as signed 16-bit DC/portamento pitch targets (`reg 0x27`: `4096` units/octave, `0` = C4; `reg 0x29`: slew rate).
+5. **Per-Voice Pitch/Portamento Smoothers & `M_LFO` Channel Coupling:**
+   - `M_LFO` reads LFO channel `page` directly, matching `M_EG` and `M_SERIAL`.
+   - Channels with `reg 0x2A == 0` operate as signed 16-bit DC/portamento pitch targets (`reg 0x27`: `4096` units/octave, `0` = C4; `reg 0x29`: slew rate). Setting `reg 0x25` bit `0x0400` on channels `0, 2, 4, 6, 8` adds key-pitch channel `(n - 1) & 15` (`15, 1, 3, 5, 7`) to per-voice pitch bend and master tune.
 6. **5-Voice Serial TDM Output Slots (`st=1FB..1FF`):**
    - `out[0]` = Voice 0 (`m[03]`), `out[8]` = Voice 1 (`m[2E]`), `out[2]` = Voice 2 (`m[1B]`), `out[10]` = Voice 3 + Voice 4 (`m[2F]`). Slots `4` and `12` (`m[07]`) carry aux/LFO2 signals and are excluded from the audio mix.
 
