@@ -160,7 +160,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     addAndMakeVisible(*diagBtn_);
 
     chordBtn_ = std::make_unique<An1xButton>("CHORD", An1xButton::Style::UtilitySwitch);
-    chordBtn_->setTooltip("Hold to audition a lush Am7 chord through real Dual-VOP3 silicon");
+    chordBtn_->setTooltip("Hold to audition an Am7 chord");
     chordBtn_->onStateChange = [this](bool down) { processor_.triggerAuditionChord(down); };
     addAndMakeVisible(*chordBtn_);
 
@@ -266,7 +266,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
     // Authentic 1997 AN1x hardware uses a brushed silver-grey keycap for LAYER
     layerBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPillSilver);
-    layerBtn_->setTooltip("Layer / Split / Unison Mode");
+    layerBtn_->setTooltip("Layer Mode: Single, Unison, Dual, Dual Unison, Split or Split Unison");
     bindHardwareSwitch(layerBtn_, SwitchId::Layer);
     addAndMakeVisible(*layerBtn_);
 
@@ -302,7 +302,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
     // Analog Unison Ensemble module
     unisonOnBtn_ = std::make_unique<An1xButton>("UNISON", An1xButton::Style::UtilitySwitch);
-    unisonOnBtn_->setTooltip("Toggle Zero-Allocation Analog Unison Ensemble (right-click model button for Body & Vintage options)");
+    unisonOnBtn_->setTooltip("Toggle the Analog Unison Ensemble (right-click the model button for Body & Vintage options)");
     unisonOnBtn_->onClick = [this] {
         if (auto* p = processor_.apvts.getParameter("openam_unison_on")) {
             p->setValueNotifyingHost(p->getValue() > 0.5f ? 0.0f : 1.0f);
@@ -1826,7 +1826,7 @@ void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
         onHoverInfo("Master Volume", juce::String(juce::roundToInt(masterSlider_.getValue() * 100.0)) + "%",
                     processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
                     processor_.midiCc().isLearning(id),
-                    "Master output level (double-click reset, Shift fine, right-click for Lock/CC)");
+                    "Master output level (double-click reset, right-click for Lock/CC)");
         return;
     }
     for (int i = 0; i < 8; ++i) {
@@ -2147,6 +2147,7 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     tb.onRenderMidi = [this]() { return processor_.renderStepSeqMidiClip(); };
 
     suiteToolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(tb), true, true, false);
+    suiteToolbar_->setPostFxTooltip("Open or close the AN1x Visual Editor");
     addAndMakeVisible(*suiteToolbar_);
 
     panel_.onHoverInfo = [this](const juce::String& name, const juce::String& val,

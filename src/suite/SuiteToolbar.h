@@ -229,6 +229,8 @@ public:
         updateThemeColors();
     }
 
+    void setPostFxTooltip(const juce::String &tooltip) { fxBtn_.setTooltip(tooltip); }
+
     void setKeyboardVisibleState(bool visible)
     {
         if (kbVisible_ == visible)
