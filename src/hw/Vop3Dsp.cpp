@@ -275,6 +275,7 @@ void Vop3Dsp::runSample() {
         core.in[3][n] = g.level * (Yss236Core::RANGE / 512.0);
     }
 
+    std::array<double, Yss236Core::LFOS> rawLfo{};
     for (int n = 0; n < Yss236Core::LFOS; ++n) {
         const uint16_t* reg = lfoReg_[n];
         const bool isOscMode = (reg[6] != 0) || (reg[2] != 0); // reg 0x2A != 0 or depth != 0
@@ -285,7 +286,7 @@ void Vop3Dsp::runSample() {
                 rnd_ = rnd_ * 1664525u + 1013904223u;
                 hold_[n] = float(int16_t(rnd_ >> 16)) * (1.0f / 32768.0f);
             }
-            core.lfo[n] = double(evalLfo(n)) * Yss236Core::RANGE;
+            rawLfo[size_t(n)] = double(evalLfo(n)) * Yss236Core::RANGE;
         } else {
             // AN1x DC / Portamento Pitch Smoother mode (reg 0x27 = signed 16-bit target, reg 0x29 = slew)
             const double target = double(int16_t(reg[3])) * (Yss236Core::RANGE / 32768.0);
@@ -299,9 +300,15 @@ void Vop3Dsp::runSample() {
                 if (std::abs(lfoDc_[n]) < 1.0e-24)
                     lfoDc_[n] = 0.0;
             }
-            core.lfo[n] = lfoDc_[n];
+            rawLfo[size_t(n)] = lfoDc_[n];
         }
     }
+
+    int ch = 0;
+    std::generate_n(core.lfo, Yss236Core::LFOS, [&]() {
+        const int i = ch++;
+        return (lfoReg_[i][1] & 0x0400u) ? (rawLfo[size_t(i)] + rawLfo[size_t((i - 1) & 15)]) : rawLfo[size_t(i)];
+    });
 
     core.pass();
 }

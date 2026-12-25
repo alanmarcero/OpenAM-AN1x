@@ -265,7 +265,7 @@ public:
                     break;
                 case M_LFO:
                     fo.dmSink = uint16_t(kMOff + o.dm);
-                    fo.dmSrcOff = uint16_t(kLfoOff + ((page - 1) & 15));
+                    fo.dmSrcOff = uint16_t(kLfoOff + page);
                     fl |= F_DM_PRE_IO;
                     break;
                 case M_CAPTURE:
@@ -749,7 +749,7 @@ private:
                     queueD(c, in[o.msrc][page]);
                     break;
                 case M_LFO:
-                    queueD(c, lfo[(page - 1) & 15]);
+                    queueD(c, lfo[page]);
                     break;
                 case M_CAPTURE:
                     queueD(c, captured(bk[kMOff + c], st));
