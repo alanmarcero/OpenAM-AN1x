@@ -237,6 +237,16 @@ int main(int argc, char** argv) {
     std::printf("  After Knob 1 turn (0.50->0.72->0.90): LCD='%s'\n", afterKnob.c_str());
     check(afterKnob != afterInc, "Hardware Knob 1 10-bit ADC updated AN1x OS parameter & LCD");
 
+    board.setRotaryPosition(1); // COMMON
+    for (int k = 0; k < 8000; ++k) board.stepSample48k(l, r);
+    board.setPanelSwitch(AN1xBoard::SwitchId::ParamUp1, true);
+    for (int k = 0; k < 6000; ++k) board.stepSample48k(l, r);
+    board.setPanelSwitch(AN1xBoard::SwitchId::ParamUp1, false);
+    for (int k = 0; k < 8000; ++k) board.stepSample48k(l, r);
+    const std::string afterParam = board.getLcdText();
+    std::printf("  After COMMON + parameter 1 UP: LCD='%s'\n", afterParam.c_str());
+    check(afterParam.find("empo") != std::string::npos, "Parameter 1 UP in COMMON shows Tempo (first letter may blink)");
+
     std::printf("\n--- 5. Factory Diagnostic Test Mode Power-On Combo (0 + - + +) ---\n");
     board.bootDiagnosticMode();
     std::string diagLcd = board.getLcdText();

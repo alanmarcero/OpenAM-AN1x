@@ -75,6 +75,27 @@ static constexpr std::array<KeypadSpec, 12> kKeypadSpecs = {{
     { "+", "",       "YES/ENTER", SwitchId::PgInc },
 }};
 
+// Parameter names printed above the ten UP/DOWN switches, one row per EDIT ROTARY position
+struct ParamGridCell {
+    const char* group;
+    const char* name;
+};
+
+static constexpr std::array<std::array<ParamGridCell, 10>, 6> kParamGrid = {{
+    {{ { "Mode", "Poly" }, { "", "PortM" }, { "", "LFO Rst" }, { "Ctrl Matrix", "Set No" }, { "", "Param" },
+       { "", "Source" }, { "", "Depth" }, { "Layer", "Pan" }, { "", "Separate" }, { "Unison", "Detune" } }},
+    {{ { "", "Tempo" }, { "", "Split Pnt" }, { "Vari EF/EQ", "Param" }, { "", "Data" }, { "", "" },
+       { "Dly/Rev EF", "Param" }, { "", "Data" }, { "EF", "Bypass" }, { "Name", "Cursor" }, { "", "Char" } }},
+    {{ { "Track Common", "Trigger" }, { "", "LoopType" }, { "", "Length" }, { "", "Key Track" }, { "Track", "Track No" },
+       { "", "Param" }, { "", "Scene Sw" }, { "Track Job", "Rec" }, { "", "Copy" }, { "", "Undo" } }},
+    {{ { "Common", "Arp/SEQ" }, { "", "Type/No" }, { "", "KbdMode" }, { "", "Hold" }, { "", "SceneSw" },
+       { "MIDI", "Ptn Tx Ch" }, { "Arpeggio", "Subdivide" }, { "Play EF", "Swing" }, { "", "Velocity" }, { "", "GateTime" } }},
+    {{ { "Knob", "Event" }, { "", "1-8/9-16" }, { "", "Step Hold" }, { "Pattern", "Bank" }, { "", "No" },
+       { "", "Base Unit" }, { "", "Length" }, { "", "LoopType" }, { "", "Ctrl No" }, { "SEQ", "Store" } }},
+    {{ { "System", "MstrTune" }, { "", "Kbd Trans" }, { "", "Kbd Vel" }, { "MIDI", "Tx Ch" }, { "", "" },
+       { "", "DeviceNo" }, { "", "Local" }, { "", "BulkDump" }, { "Ctrl", "Device" }, { "", "Ctrl No" } }},
+}};
+
 static constexpr std::array<float, 3> kZoomScales = { 0.75f, 1.00f, 1.25f };
 
 } // namespace
@@ -258,6 +279,18 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     arpSeqBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
     arpSeqBtn_->setTooltip("Arpeggiator / 16-Step Sequencer On/Off");
     bindHardwareSwitch(arpSeqBtn_, SwitchId::ArpSeq);
+    for (int i = 0; i < 10; ++i) {
+        auto& up = paramUpBtns_[size_t(i)];
+        auto& down = paramDownBtns_[size_t(i)];
+        up = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
+        down = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
+        up->setTooltip("Parameter " + juce::String(i + 1) + " UP (the first press shows the value)");
+        down->setTooltip("Parameter " + juce::String(i + 1) + " DOWN (the first press shows the value)");
+        bindHardwareSwitch(up, SwitchId(int(SwitchId::ParamUp1) + i));
+        bindHardwareSwitch(down, SwitchId(int(SwitchId::ParamDown1) + i));
+        addAndMakeVisible(*up);
+        addAndMakeVisible(*down);
+    }
     addAndMakeVisible(*arpSeqBtn_);
 
     // Far-right Interactive 6-Position Edit Rotary Selector (latching wafer switch)
@@ -452,6 +485,10 @@ void An1xPanel::resized() {
     layerBtn_->setBounds(1010, 268, 72, 20);
     storeBtn_->setBounds(926, 306, 72, 20);
     arpSeqBtn_->setBounds(1010, 306, 72, 20);
+    for (int i = 0; i < 10; ++i) {
+        paramUpBtns_[size_t(i)]->setBounds(46 + i * 50, 356, 36, 15);
+        paramDownBtns_[size_t(i)]->setBounds(46 + i * 50, 374, 36, 15);
+    }
 
     // Zone D: Far-Right 6-Position Edit Rotary Selector + Interactive Signal Flow Schematic
     editRotary_.setBounds(1096, 106, 218, 100);
@@ -485,6 +522,8 @@ std::vector<juce::Rectangle<int>> An1xPanel::getInteractiveChildBounds() const {
     push(lcdView_);
     for (const auto& b : keypadBtns_) push(*b);
     push(*portaBtn_); push(*layerBtn_); push(*storeBtn_); push(*arpSeqBtn_);
+    for (const auto& b : paramUpBtns_) push(*b);
+    for (const auto& b : paramDownBtns_) push(*b);
     push(editRotary_);
     push(*unisonOnBtn_); push(*unisonModelBtn_);
     push(unisonVoicesSlider_); push(unisonDetuneSlider_); push(unisonSpreadSlider_);
@@ -1636,20 +1675,6 @@ void An1xPanel::drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r,
 }
 
 void An1xPanel::drawAnalogUnisonModule(juce::Graphics& g) const {
-    // Left companion architecture legend plaque matching Left Inlay horizontal span (28..553)
-    const auto leftPlaque = juce::Rectangle<float>(28.0f, 352.0f, 525.0f, 30.0f);
-    g.setColour(juce::Colour(0xFF1A2B4A).withAlpha(0.72f));
-    g.fillRoundedRectangle(leftPlaque, 3.5f);
-    g.setColour(juce::Colour(Palette::kInlayBorder).withAlpha(0.85f));
-    g.drawRoundedRectangle(leftPlaque, 3.5f, 0.9f);
-    g.setColour(juce::Colour(Palette::kLogoGoldHi).withAlpha(0.88f));
-    g.setFont(fontCondensed(9.0f));
-    g.drawText("DUAL YSS236 VOP3", 40, 352, 92, 30, juce::Justification::centredLeft);
-    g.setColour(juce::Colour(Palette::kSilkMuted).withAlpha(0.82f));
-    g.setFont(fontCondensed(8.6f));
-    g.drawText("10-VOICE VIRTUAL ANALOG  |  SCENE MORPH  |  4-TRACK FREE EG  |  YSS233 MDSP",
-               138, 352, 404, 30, juce::Justification::centredRight);
-
     // Recessed matte-black Analog Unison Ensemble bezel aligned with Display Bezel + Keypad (562..1082)
     const auto box = unisonBoxRect_;
     g.setColour(juce::Colours::black.withAlpha(0.50f));
@@ -1759,6 +1784,25 @@ void An1xPanel::paint(juce::Graphics& g) {
     drawMdspStrip(g, mdspStripRect_);
     drawSignalSchematic(g, schematicRect_, activeGroup);
     drawAnalogUnisonModule(g);
+    drawParamGrid(g);
+}
+
+void An1xPanel::drawParamGrid(juce::Graphics& g) const {
+    const auto& row = kParamGrid[size_t(std::clamp(snap_.editRotaryPos, 0, 5))];
+    for (size_t i = 0; i < row.size(); ++i) {
+        const auto b = paramUpBtns_[i]->getBounds();
+        g.setColour(juce::Colour(Palette::kBandTeal));
+        g.setFont(fontCondensed(7.8f));
+        g.drawText(row[i].group, b.getX() - 6, 336, 100, 9, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(Palette::kSilkWhite));
+        g.setFont(fontCondensed(8.6f));
+        g.drawText(row[i].name, b.getCentreX() - 25, 345, 50, 10, juce::Justification::centred);
+    }
+    juce::Path marks;
+    marks.addTriangle(31.0f, 368.0f, 39.0f, 368.0f, 35.0f, 360.0f);
+    marks.addTriangle(31.0f, 378.0f, 39.0f, 378.0f, 35.0f, 386.0f);
+    g.setColour(juce::Colour(Palette::kSilkWhite).withAlpha(0.85f));
+    g.fillPath(marks);
 }
 
 void An1xPanel::setScrollWheelEnabled(bool enabled) {

@@ -86,6 +86,23 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         board.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
         const bool bothRel = (board.read8(0x680000u) == 0xFFu);
         check(bothHeld && bothRel, "Simultaneous Scene 1 + Scene 2 (CTRL morph) switch matrix state verified");
+
+        // Switches 1-5 use bit 4 for UP and bit 6 for DOWN. Switches 6-10 use bits 5 and 7.
+        static constexpr uint8_t kParamCol[10] = { 1, 6, 2, 4, 0, 1, 6, 2, 4, 0 };
+        bool paramOk = true;
+        for (int i = 0; i < 10; ++i) {
+            for (const bool up : { true, false }) {
+                const auto first = up ? openan1x::AN1xBoard::SwitchId::ParamUp1 : openan1x::AN1xBoard::SwitchId::ParamDown1;
+                const auto sw = openan1x::AN1xBoard::SwitchId(int(first) + i);
+                const int bit = (i < 5 ? 4 : 5) + (up ? 0 : 2);
+                board.onPortWrite(0xCB, kParamCol[i], 0);
+                board.setPanelSwitch(sw, true);
+                paramOk = paramOk && board.read8(0x680000u) == uint8_t(~(1u << bit));
+                board.setPanelSwitch(sw, false);
+                paramOk = paramOk && board.read8(0x680000u) == 0xFFu;
+            }
+        }
+        check(paramOk, "Parameter UP/DOWN switches 1-10 close their own switch matrix contacts");
     }
 
     // 2. LCD 10+5 row splitting preserves exact firmware DDRAM leading whitespace
