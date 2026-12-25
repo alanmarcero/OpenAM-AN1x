@@ -361,7 +361,7 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         const juce::ModifierKeys altClick(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
         static constexpr std::pair<const char*, const char*> kTooltipToParam[] = {
             { "Toggle YSS233", "fx_enabled" },
-            { "Toggle Zero-Allocation", "openam_unison_on" },
+            { "Toggle the Analog Unison", "openam_unison_on" },
             { "Unison Circuit Model", "openam_unison_model" },
             { "Modulation Wheel", "mod_wheel" },
         };
@@ -401,6 +401,18 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
             btn->onClick = onClick;
         }
         check(switches == 2 && calls == 0, "Right-click and Alt-click on STORE and TEST do nothing");
+
+        juce::StringArray tooltips;
+        std::function<void(juce::Component&)> collect = [&](juce::Component& c) {
+            if (auto* tip = dynamic_cast<juce::SettableTooltipClient*>(&c)) tooltips.add(tip->getTooltip());
+            for (auto* child : c.getChildren()) collect(*child);
+        };
+        collect(ed);
+        const auto allTips = tooltips.joinIntoString("\n");
+        check(allTips.contains("Single, Unison, Dual, Dual Unison, Split or Split Unison")
+                  && allTips.contains("AN1x Visual Editor") && !allTips.contains("Post-FX Rack")
+                  && !allTips.contains("silicon") && !allTips.contains("Zero-Allocation"),
+              "Tooltips list the LAYER modes and name the FX editor, with no silicon or Zero-Allocation claims");
     }
 
     // 9c. Right-click and Alt-click on panel knobs open the menu and keep the value
