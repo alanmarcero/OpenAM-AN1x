@@ -1,5 +1,9 @@
 # OpenAM-AN1x changes
 
+## 1.2.7
+- VCO1 (including Sync Saw in algorithms 1 to 3) and VCO2 wrap clamp-0 phase copies and t-register ALU writes at 24-bit register width and gate CTL 0x008C hard-sync skips on overflow alone, removing the half-rate subharmonic an octave below the played note.
+- YSS236 M_LFO reads the active page channel directly and VOP3 register 0x25 bit 0x0400 couples each voice's key-pitch smoother into its pitch-bend channel, making LFO1 pitch, filter, amp and PWM depths, LFO2 PWM, per-voice filter key tracking and MIDI pitch bend work.
+
 ## 1.2.6
 - FACTORY asks before it replaces the 128 voices and patterns in SRAM with the factory set, and a right-click or Alt-click on it does nothing. Before, any click on FACTORY reset SRAM at once.
 - A right-click or Alt-click on the MDSP strip or on the EFFECT box of the signal-flow diagram opens the FX parameter menu. Before, it switched the effects on or off.
