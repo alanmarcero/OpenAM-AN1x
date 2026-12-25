@@ -1,5 +1,16 @@
 # OpenAM-AN1x changes
 
+## 1.2.6
+- FACTORY asks before it replaces the 128 voices and patterns in SRAM with the factory set, and a right-click or Alt-click on it does nothing. Before, any click on FACTORY reset SRAM at once.
+- A right-click or Alt-click on the MDSP strip or on the EFFECT box of the signal-flow diagram opens the FX parameter menu. Before, it switched the effects on or off.
+- A right-click or Alt-click on STORE or TEST does nothing. Before, it started a store job or the diagnostic test mode.
+- The LCD shows the small glyphs that the firmware draws, such as the category glyphs beside the voice number.
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+- The panel has the ten parameter UP/DOWN switches under the knob cards. The first press shows a parameter and later presses change it, for the menu that the EDIT ROTARY selects; the parameter names for that menu are printed above the switches.
+- The keyboard labels follow the AN1x note names, where middle C (MIDI 60) is C3. They read one octave high.
+- Tooltip fixes: the LAYER tooltip lists the six layer modes, the toolbar FX tooltip names the AN1x Visual Editor that the button opens, and the master volume hover no longer offers a Shift fine adjustment that it does not have.
+- Panel labels match the hardware: VCO1 and VCO2, YZ and the space symbol on key 8, and ARPEGGIO/SEQ and UTILITY on the EDIT ROTARY.
+
 ## 1.2.5
 - The Noise mixer channel plays white noise. It played a pitched tone that followed the keyboard.
 - The SoftClip safety limiter passes audio below 0.70 x the ceiling unchanged.
