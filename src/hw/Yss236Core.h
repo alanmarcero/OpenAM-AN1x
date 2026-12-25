@@ -75,7 +75,7 @@ public:
         uint8_t cmp;
         uint8_t ctlop;
         uint8_t cskip;
-        uint8_t cskipAlu; // w1[15]=1, w3[3:0]=0xC: skip ALU/reg write of st+1..target-1 unless wrap/neg
+        uint8_t cskipAlu; // w1[15]=1, w3[3:0]=0xC: skip ALU/reg write of st+1..target-1 unless m_ovf
     };
 
     static constexpr int kROff     = 0;
@@ -403,7 +403,7 @@ public:
                 tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
                 const Op& o = opArr[st];
                 if (o.cskipAlu) {
-                    if (!(m_ovf || (m_flag < 0))) lskipAlu = (st & 0x100) | o.target;
+                    if (!m_ovf) lskipAlu = (st & 0x100) | o.target;
                 } else {
                     const bool run = !o.gate && (o.cskip == 6 ? m_flag > 0 : (o.cskip == 4 && m_flag < 0));
                     if (!run) lskip = (st & 0x100) | o.target;
@@ -475,12 +475,12 @@ public:
 
                 if (fl & (F_DM_PRE_IO | F_DM_POST_R | F_TW_ALU | F_IDX)) {
                     if (fl & (F_DM_PRE_IO | F_DM_POST_R)) {
-                        if (fl & F_DM_POST_R) bk[kClipAccOff] = clip(yAcc, DSAT);
+                        if (fl & F_DM_POST_R) bk[kClipAccOff] = ym;
                         dq[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
                     }
                     if (fl & F_TW_ALU) {
                         const Op& o = opArr[st];
-                        const double w = (o.tfrac && o.idxw2) ? (yAcc * 16.0) : (yAcc * 256.0);
+                        const double w = (o.tfrac && o.idxw2) ? (ym * 16.0) : (ym * 256.0);
                         const double tv = o.tfrac ? (w - fastFloor(w))
                                                   : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
                         tq[qSlot] = { uint16_t(kTOff + o.tn), tv };
@@ -710,8 +710,7 @@ private:
         if (o.ctlop) {
             if (o.tn && !o.tw) queueT(o.tn, bk[kCoefOff + st]);
             if (o.cskipAlu) {
-                bool run = m_ovf || (m_flag < 0);
-                if (!run) m_skipAlu = (st & 0x100) | o.target;
+                if (!m_ovf) m_skipAlu = (st & 0x100) | o.target;
                 return;
             }
             bool run = !o.gate && (o.cskip == 6 ? m_flag > 0 : (o.cskip == 4 && m_flag < 0));
@@ -777,14 +776,15 @@ private:
             double a = adder(o);
             double v = LOADK * bk[kCoefOff + st] + (o.sub ? -a : a);
             v *= RSCALE[route];
-            if (o.dr) queueR(o.dr, mode(v, mo));
+            const double ym = mode(v, mo);
+            if (o.dr) queueR(o.dr, ym);
             const double lacc = accmode(v, mo);
             bk[kAccOff] = lacc;
             if (o.cmp) m_flag = (lacc > 0.0) - (lacc < 0.0);
             if (o.msrc == M_RESULT && o.dm && (o.dwr || !o.dr)) {
-                queueD(o.dm, clip(lacc, DSAT));
+                queueD(o.dm, ym);
             }
-            if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, lacc);
+            if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, ym);
             if (fl & F_IDX) {
                 if (o.idxw) {
                     if (o.wdata) queueIB(fastFloor(lacc * idxScale));
@@ -824,9 +824,7 @@ private:
         px = x; haspx = hasx; x = xv; hasx = (o.sr != 0);
         psrc = src; src = bk[kMOff + o.sm];
         double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * kAScale[fo.pack & 7u]) * RSCALE[fo.smShift >> 6];
-        double yMod = 0.0;
-        const bool needMod = (o.dr && !o.rcopy) || o.idxw2;
-        if (needMod) yMod = mode(yRaw, mo);
+        const double yMod = mode(yRaw, mo);
 
         if (o.dr && o.rcopy) {
             queueR(o.dr, haspx ? px : xv);
@@ -834,7 +832,7 @@ private:
             queueR(o.dr, yMod);
         }
 
-        const double y = (mo != 0 && needMod) ? yMod : accmode(yRaw, mo);
+        const double y = (mo != 0) ? yMod : accmode(yRaw, mo);
         bk[kAccOff] = y;
         if (o.cmp) {
             m_flag = (y > 0.0) - (y < 0.0);
@@ -846,11 +844,11 @@ private:
             if (o.msrc == M_PREVIOUS) {
                 queueD(c, psrc);
             } else if (o.msrc == M_RESULT && (!(o.m2m && o.asel == A_NONE) || o.dm != o.sm)) {
-                queueD(c, clip(y, DSAT));
+                queueD(c, yMod);
             }
         }
 
-        if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, y);
+        if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, yMod);
         if (fl & F_IDX) {
             if (o.idxw) {
                 if (o.wdata) queueIB(fastFloor(y * idxScale));

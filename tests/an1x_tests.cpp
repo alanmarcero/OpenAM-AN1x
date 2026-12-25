@@ -1,11 +1,13 @@
 #include <algorithm>
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "hw/AN1xBoard.h"
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <numeric>
 #include <vector>
 
 using namespace openan1x;
@@ -344,6 +346,44 @@ int main(int argc, char** argv) {
         yss.pass();
         check(yss.m_ovf, "YSS236Core pass() still sets m_ovf on class 2/3 cmp with clamp == 0 overflow");
 
+        // Regression AN1X-004: YSS236Core clamp0 wrap to M_RESULT / F_TW_ALU and CTL 0x008C m_ovf-only skip.
+        {
+            const bool kSlowModes[2] = { false, true };
+            std::for_each(std::begin(kSlowModes), std::end(kSlowModes), [](bool forceSlow) {
+                Yss236Core c;
+                std::memset(c.prog, 0, sizeof(c.prog));
+                c.prog[0][1] = uint16_t(0x1202u | (forceSlow ? 0x2000u : 0u));
+                c.prog[0][2] = uint16_t((6u << 13) | (2u << 7) | 1u);
+                c.prog[0][3] = 0x0080u;
+                c.prog[0][4] = uint16_t((3u << 14) | (1u << 7) | 1u);
+                c.prog[1][1] = 0x8000u;
+                c.prog[1][3] = 0x008Cu;
+                c.prog[1][4] = 0x0300u;
+                c.prog[2][1] = 0x0003u;
+                c.prog[2][3] = 0x40C0u;
+                c.prog[2][4] = 0x4000u;
+                c.setCoef(2, 0x4000u);
+                c.decodeAll();
+                c.reset();
+
+                c.bank_[Yss236Core::kROff + 1] = -40.0;
+                c.pass();
+                check(c.bank_[Yss236Core::kROff + 3] == 0.0,
+                      forceSlow ? "YSS236 stepSlow CTL 0x008C skips when m_flag < 0 without m_ovf"
+                                : "YSS236 pass() CTL 0x008C skips when m_flag < 0 without m_ovf");
+
+                c.bank_[Yss236Core::kROff + 1] = 100.0;
+                c.bank_[Yss236Core::kMOff + 1] = 30.0;
+                c.pass();
+                check(std::fabs(c.bank_[Yss236Core::kMOff + 2] - (-126.0)) < 1e-9 &&
+                      std::fabs(c.bank_[Yss236Core::kTOff + 2] - (-126.0 / 128.0)) < 1e-4 &&
+                      std::fabs(c.bank_[Yss236Core::kROff + 3] - 64.0) < 1e-9,
+                      forceSlow ? "YSS236 stepSlow wraps M_RESULT and F_TW_ALU on clamp0 and runs CTL 0x008C on m_ovf"
+                                : "YSS236 pass() wraps M_RESULT and F_TW_ALU on clamp0 and runs CTL 0x008C on m_ovf");
+            });
+
+        }
+
         // Regression AN1x-F2: MdspEffects Variation 6-14, Delay modes 0-4, Reverb 0-7, Connect routing, and EQ biquads
         auto renderImpulse = [&](const MdspEffects::Params& p, int n, bool leftOnly = false) {
             MdspEffects fx;
@@ -595,6 +635,51 @@ int main(int argc, char** argv) {
                 if (peak > 0.01 && peak < 0.99) ++sane;
             }
             check(noisy > 0 && sane == noisy, "Factory voices that use Noise render finite, below full scale and not silent");
+
+            // Regression AN1X-004 on booted ROM (Voice 047 Scene 1, dry)
+            nzBoard.setEffectsEnabled(false);
+            const uint32_t sc47 = 46u * AN1xBoard::kVoiceSramSize + 0x0368u;
+            std::array<uint32_t, AN1xBoard::kSceneSize> scIdx{};
+            std::iota(scIdx.begin(), scIdx.end(), 0u);
+            std::array<uint8_t, AN1xBoard::kSceneSize> origSc47{};
+            std::for_each(scIdx.begin(), scIdx.end(), [&](uint32_t i) { origSc47[i] = nzBoard.readSram(sc47 + i); });
+            const auto restoreSc47 = [&]() {
+                std::for_each(scIdx.begin(), scIdx.end(), [&](uint32_t i) {
+                    nzBoard.writeSram(sc47 + i, nzBoard.read8(0x093F7Cu + i));
+                });
+                nzBoard.writeSram(sc47 + 0x33u, 127);
+                nzBoard.writeSram(sc47 + 0x34u, 0);
+                nzBoard.writeSram(sc47 + 0x35u, 1);
+                nzBoard.writeSram(sc47 + 0x36u, 0);
+            };
+            const auto subOctaveDb = [&](const std::vector<double>& noteBuf) {
+                const std::vector<double> tail(noteBuf.begin() + 8820, noteBuf.end());
+                const double f0  = dftMag(tail, AN1xBoard::kInternalSr, 261.625565);
+                const double sub = dftMag(tail, AN1xBoard::kInternalSr, 130.812783);
+                return 20.0 * std::log10((sub + 1e-12) / (f0 + 1e-12));
+            };
+
+            struct WaveCase { uint8_t alg, w1, w2, l1, l2; const char* label; };
+            const WaveCase waveCases[] = {
+                { 0, 0, 0, 127, 0, "AN1X-004 VCO1 Alg 0 Saw C4 has no 130.8 Hz octave-low partial" },
+                { 0, 1, 0, 127, 0, "AN1X-004 VCO1 Alg 0 Pulse C4 has no 130.8 Hz octave-low partial" },
+                { 1, 0, 0, 127, 0, "AN1X-004 VCO1 Alg 1 Sync Saw C4 has no 130.8 Hz octave-low partial" },
+                { 0, 0, 1, 0, 127, "AN1X-004 VCO2 Pulse C4 has no 130.8 Hz octave-low partial" },
+                { 0, 0, 3, 0, 127, "AN1X-004 VCO2 Mix C4 has no 130.8 Hz octave-low partial" },
+            };
+            std::for_each(std::begin(waveCases), std::end(waveCases), [&](const WaveCase& wc) {
+                restoreSc47();
+                nzBoard.writeSram(sc47 + 0x0Fu, wc.alg);
+                nzBoard.writeSram(sc47 + 0x17u, wc.w1);
+                nzBoard.writeSram(sc47 + 0x20u, wc.w2);
+                nzBoard.writeSram(sc47 + 0x29u, wc.l1);
+                nzBoard.writeSram(sc47 + 0x2Au, wc.l2);
+                const double subDb = subOctaveDb(renderNote(46, 26460));
+                std::printf("  %s: sub/f0 = %.1f dB\n", wc.label, subDb);
+                check(subDb < -35.0, wc.label);
+            });
+
+            std::for_each(scIdx.begin(), scIdx.end(), [&](uint32_t i) { nzBoard.writeSram(sc47 + i, origSc47[i]); });
 
             // Voice 047 scene 1 with VCO1 and VCO2 off, Noise 127 and cutoff 127, without effects
             const uint32_t scene = 46u * AN1xBoard::kVoiceSramSize + 0x0368u;
