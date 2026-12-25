@@ -131,6 +131,8 @@ private:
     std::unique_ptr<An1xButton> layerBtn_;
     std::unique_ptr<An1xButton> storeBtn_;
     std::unique_ptr<An1xButton> arpSeqBtn_;
+    std::array<std::unique_ptr<An1xButton>, 10> paramUpBtns_;
+    std::array<std::unique_ptr<An1xButton>, 10> paramDownBtns_;
 
     // Analog Unison Ensemble hardware module (between upper matrix/bezel and keybed)
     std::unique_ptr<An1xButton> unisonOnBtn_;
@@ -203,6 +205,7 @@ private:
     void drawAn1xGoldEmblem(juce::Graphics& g) const;
     void drawSignalSchematic(juce::Graphics& g, juce::Rectangle<float> r, int activeGroup) const;
     void drawAnalogUnisonModule(juce::Graphics& g) const;
+    void drawParamGrid(juce::Graphics& g) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(An1xPanel)
 };

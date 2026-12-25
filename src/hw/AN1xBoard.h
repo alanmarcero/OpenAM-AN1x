@@ -82,7 +82,10 @@ public:
         Ten0, Ten1, Ten2, Ten3, Ten4, Ten5, Ten6, Ten7, Ten8, Ten9,
         PgDec, PgInc,
         Store, Layer, Portamento, ArpSeq,
-        Rota1, Rota2, Rota3, Rota4, Rota5, Rota6
+        Rota1, Rota2, Rota3, Rota4, Rota5, Rota6,
+        ParamUp1, ParamUp2, ParamUp3, ParamUp4, ParamUp5, ParamUp6, ParamUp7, ParamUp8, ParamUp9, ParamUp10,
+        ParamDown1, ParamDown2, ParamDown3, ParamDown4, ParamDown5,
+        ParamDown6, ParamDown7, ParamDown8, ParamDown9, ParamDown10
     };
 
     // Exact AN1x Front-Panel LEDs decoded from firmware RAM 0x23C945..0x23C94C

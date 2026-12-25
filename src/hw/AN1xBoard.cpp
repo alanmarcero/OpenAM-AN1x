@@ -247,6 +247,26 @@ void AN1xBoard::setPanelSwitch(SwitchId sw, bool pressed) {
         case SwitchId::Rota4:      col = 7; bit = 6; break;
         case SwitchId::Rota5:      col = 7; bit = 7; break;
         case SwitchId::Rota6:      col = 7; bit = 2; break;
+        case SwitchId::ParamUp1:   col = 1; bit = 4; break;
+        case SwitchId::ParamUp2:   col = 6; bit = 4; break;
+        case SwitchId::ParamUp3:   col = 2; bit = 4; break;
+        case SwitchId::ParamUp4:   col = 4; bit = 4; break;
+        case SwitchId::ParamUp5:   col = 0; bit = 4; break;
+        case SwitchId::ParamUp6:   col = 1; bit = 5; break;
+        case SwitchId::ParamUp7:   col = 6; bit = 5; break;
+        case SwitchId::ParamUp8:   col = 2; bit = 5; break;
+        case SwitchId::ParamUp9:   col = 4; bit = 5; break;
+        case SwitchId::ParamUp10:  col = 0; bit = 5; break;
+        case SwitchId::ParamDown1: col = 1; bit = 6; break;
+        case SwitchId::ParamDown2: col = 6; bit = 6; break;
+        case SwitchId::ParamDown3: col = 2; bit = 6; break;
+        case SwitchId::ParamDown4: col = 4; bit = 6; break;
+        case SwitchId::ParamDown5: col = 0; bit = 6; break;
+        case SwitchId::ParamDown6: col = 1; bit = 7; break;
+        case SwitchId::ParamDown7: col = 6; bit = 7; break;
+        case SwitchId::ParamDown8: col = 2; bit = 7; break;
+        case SwitchId::ParamDown9: col = 4; bit = 7; break;
+        case SwitchId::ParamDown10: col = 0; bit = 7; break;
     }
     if (col >= 0 && bit >= 0) setSwitch(col, bit, pressed);
 }
