@@ -135,6 +135,9 @@ public:
     void setPanelSwitch(openan1x::AN1xBoard::SwitchId sw, bool pressed);
     void setEditRotaryPosition(int pos0to5);
     void triggerSceneControlMorph();
+    void triggerSceneStorePrompt(int scene1or2);
+    void triggerFirmwareSceneSwapPrompt();
+    void triggerDemoMode();
     void copyScene1To2();
     void swapScenes();
     void setHardwareKnob(int knob0to7, float norm0to1);

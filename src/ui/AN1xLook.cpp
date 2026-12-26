@@ -281,10 +281,19 @@ An1xButton::An1xButton(const juce::String& label, Style style)
 }
 
 An1xButton::~An1xButton() {
-    if (pressed_ && onStateChange) {
+    if ((pressed_ || latched_) && onStateChange) {
         pressed_ = false;
+        latched_ = false;
         onStateChange(false);
     }
+}
+
+void An1xButton::setLatched(bool latched, bool notify) {
+    if (latched_ == latched) return;
+    latched_ = latched;
+    pressed_ = false;
+    repaint();
+    if (notify && onStateChange) onStateChange(latched_);
 }
 
 void An1xButton::setLabel(const juce::String& text) {
@@ -391,6 +400,7 @@ void An1xButton::paint(juce::Graphics& g) {
 
     if (style_ == Style::KeypadPill || style_ == Style::ScenePill ||
         style_ == Style::PerfPill || style_ == Style::PerfPillSilver) {
+        const bool down = pressed_ || latched_;
         // Recessed hardware cutout well + sculpted horizontal pill keycap
         const float cr = (style_ == Style::KeypadPill) ? 3.5f : 3.0f;
         g.setColour(juce::Colour(0xFF0A0E17));
@@ -399,18 +409,18 @@ void An1xButton::paint(juce::Graphics& g) {
         g.drawHorizontalLine(int(outer.getBottom() - 0.5f), outer.getX() + 2.5f, outer.getRight() - 2.5f);
 
         auto cap = outer.reduced(1.4f, 1.3f);
-        if (pressed_) cap.translate(0.0f, 0.8f);
+        if (down) cap.translate(0.0f, 0.8f);
 
         const bool isSilver = (style_ == Style::KeypadPill || style_ == Style::PerfPillSilver);
         juce::Colour topCol = isSilver ? juce::Colour(0xFFBCC6D4) : juce::Colour(0xFF626F82);
         juce::Colour midCol = isSilver ? juce::Colour(0xFF939FAE) : juce::Colour(0xFF475365);
         juce::Colour botCol = isSilver ? juce::Colour(0xFF667180) : juce::Colour(0xFF2B3442);
 
-        if (hovered_ && !pressed_) {
+        if (hovered_ && !down) {
             topCol = topCol.brighter(0.12f);
             midCol = midCol.brighter(0.09f);
         }
-        if (pressed_) {
+        if (down) {
             topCol = midCol.darker(0.18f);
             midCol = botCol.darker(0.12f);
             botCol = botCol.darker(0.28f);
@@ -421,13 +431,13 @@ void An1xButton::paint(juce::Graphics& g) {
         g.setGradientFill(grad);
         g.fillRoundedRectangle(cap, cr);
 
-        if (!pressed_) {
+        if (!down) {
             g.setColour(juce::Colours::white.withAlpha(isSilver ? 0.55f : 0.28f));
             g.drawHorizontalLine(int(cap.getY() + 1.0f), cap.getX() + 2.5f, cap.getRight() - 2.5f);
         }
 
-        g.setColour(juce::Colours::black.withAlpha(0.55f));
-        g.drawRoundedRectangle(cap, cr, 0.85f);
+        g.setColour(latched_ ? juce::Colour(Palette::kLedAmber) : juce::Colours::black.withAlpha(0.55f));
+        g.drawRoundedRectangle(cap, cr, latched_ ? 1.25f : 0.85f);
 
         if (label_.isNotEmpty()) {
             g.setColour(isSilver ? juce::Colour(0xFF101822) : juce::Colour(Palette::kSilkWhite));
@@ -480,8 +490,17 @@ void An1xButton::paint(juce::Graphics& g) {
 }
 
 void An1xButton::mouseDown(const juce::MouseEvent& e) {
-    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
-        onRightClick();
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+        if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick)
+            onRightClick();
+        return;
+    }
+    if (holdable_ && e.mods.isShiftDown()) {
+        setLatched(!latched_, true);
+        return;
+    }
+    if (latched_) {
+        setLatched(false, true);
         return;
     }
     pressed_ = true;
@@ -591,6 +610,8 @@ void EditRotaryControl::paint(juce::Graphics& g) {
 }
 
 void EditRotaryControl::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     const int row = hitTestRow(e.position);
     if (row >= 0) {
         setSelectedIndex(row, true);
@@ -739,8 +760,9 @@ void WheelControl::paint(juce::Graphics& g) {
 }
 
 void WheelControl::mouseDown(const juce::MouseEvent& e) {
-    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
-        onRightClick();
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+        if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick)
+            onRightClick();
         return;
     }
     dragging_ = true;
@@ -761,7 +783,9 @@ void WheelControl::mouseUp(const juce::MouseEvent&) {
     if (springReturn_) setValue(0.0f, true);
 }
 
-void WheelControl::mouseDoubleClick(const juce::MouseEvent&) {
+void WheelControl::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     setValue(0.0f, true);
 }
 
@@ -855,8 +879,9 @@ void RibbonControl::updateFromMouse(const juce::MouseEvent& e) {
 }
 
 void RibbonControl::mouseDown(const juce::MouseEvent& e) {
-    if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick) {
-        onRightClick();
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) {
+        if ((e.mods.isPopupMenu() || e.mods.isAltDown()) && onRightClick)
+            onRightClick();
         return;
     }
     touched_ = true;

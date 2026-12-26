@@ -171,26 +171,36 @@ suite::BankRecord buildBundledBank() {
 juce::AudioProcessorValueTreeState::ParameterLayout OpenAN1xProcessor::createParameterLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     auto pctFmt = [](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; };
+    auto pctParse01 = [](const juce::String& s) {
+        const auto trimmed = s.trim();
+        const float v = trimmed.retainCharacters("0123456789.-+").getFloatValue();
+        if (trimmed.endsWithChar('%') || std::fabs(v) > 1.5f)
+            return v * 0.01f;
+        return trimmed.containsChar('.') ? v : v * 0.01f;
+    };
+    auto rawFloatParse = [](const juce::String& s) {
+        return s.trim().retainCharacters("0123456789.-+").getFloatValue();
+    };
 
     auto perf = std::make_unique<juce::AudioProcessorParameterGroup>("perf", "Master & Performance", "|");
     perf->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "master_volume", 1 }, "Master Volume",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse01)));
     perf->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ "fx_enabled", 1 }, "MDSP Effects", true));
     perf->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "mod_wheel", 1 }, "Modulation Wheel",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse01)));
     perf->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "ribbon_x", 1 }, "Ribbon Controller X",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse01)));
     perf->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "ribbon_z", 1 }, "Ribbon Controller Z",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse01)));
     layout.add(std::move(perf));
 
     auto matrix = std::make_unique<juce::AudioProcessorParameterGroup>("knobs", "Control Matrix Knobs", "|");
@@ -199,7 +209,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAN1xProcessor::createPar
             juce::ParameterID{ kKnobIds[i], 1 },
             "Control Knob " + juce::String(i + 1),
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt).withValueFromStringFunction(pctParse01)));
     }
     layout.add(std::move(matrix));
 
@@ -215,12 +225,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAN1xProcessor::createPar
         juce::ParameterID{ "openam_unison_detune", 1 }, "Unison Detune",
         juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 14.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(v, 1) + " ct"; })));
+            [](float v, int) { return juce::String(v, 1) + " ct"; }).withValueFromStringFunction(rawFloatParse)));
     unison->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{ "openam_unison_spread", 1 }, "Unison Spread",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 75.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; }).withValueFromStringFunction(rawFloatParse)));
     unison->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{ "openam_unison_body", 1 }, "Unison Body Anchor", true));
     unison->addChild(std::make_unique<juce::AudioParameterBool>(
@@ -1356,6 +1366,59 @@ void OpenAN1xProcessor::triggerSceneControlMorph() {
         board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, false);
         board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
         advanceOfflineMsLocked(35.0);
+        refreshSnapshotLocked();
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void OpenAN1xProcessor::triggerSceneStorePrompt(int scene1or2) {
+    const auto targetSw = (scene1or2 == 2)
+        ? openan1x::AN1xBoard::SwitchId::Scene2
+        : openan1x::AN1xBoard::SwitchId::Scene1;
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        if (!board_.isRomLoaded()) return;
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Store, true);
+        board_.setPanelSwitch(targetSw, true);
+        advanceOfflineMsLocked(45.0);
+        board_.setPanelSwitch(targetSw, false);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Store, false);
+        advanceOfflineMsLocked(35.0);
+        setToastLocked("Scene Store (press + / YES to confirm)");
+        refreshSnapshotLocked();
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void OpenAN1xProcessor::triggerFirmwareSceneSwapPrompt() {
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        if (!board_.isRomLoaded()) return;
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Store, true);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, true);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, true);
+        advanceOfflineMsLocked(45.0);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, false);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Store, false);
+        advanceOfflineMsLocked(35.0);
+        setToastLocked("Scene Swap (press + / YES to confirm)");
+        refreshSnapshotLocked();
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void OpenAN1xProcessor::triggerDemoMode() {
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        if (!board_.isRomLoaded()) return;
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Portamento, true);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Layer, true);
+        advanceOfflineMsLocked(45.0);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Layer, false);
+        board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Portamento, false);
+        advanceOfflineMsLocked(35.0);
+        setToastLocked("Demo Mode (0-9 plays song, - / NO exits)");
         refreshSnapshotLocked();
     }
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));

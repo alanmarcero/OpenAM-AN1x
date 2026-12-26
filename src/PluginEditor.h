@@ -19,24 +19,55 @@
 namespace an1xui {
 
 // The slider ignores right-click and Alt-click; knobHoverListener_ opens the menu for them.
+// Shift-click (without drag) or Cmd/Ctrl-click triggers the AN1x knob push-switch preview on LCD.
 class MenuClickGuardSlider final : public juce::Slider {
 public:
+    std::function<void()> onPushSwitch;
+
     void mouseDown(const juce::MouseEvent& e) override {
-        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
-        if (!menuClick_) juce::Slider::mouseDown(e);
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
+        if (menuClick_)
+            return;
+        if (onPushSwitch && e.mods.isCommandDown()) {
+            pushClick_ = true;
+            return;
+        }
+        shiftClickCandidate_ = static_cast<bool>(onPushSwitch) && e.mods.isShiftDown();
+        juce::Slider::mouseDown(e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if (!menuClick_) juce::Slider::mouseDrag(e);
+        if (menuClick_ || pushClick_)
+            return;
+        if (e.mouseWasDraggedSinceMouseDown())
+            shiftClickCandidate_ = false;
+        juce::Slider::mouseDrag(e);
     }
     void mouseUp(const juce::MouseEvent& e) override {
-        if (!std::exchange(menuClick_, false)) juce::Slider::mouseUp(e);
+        if (std::exchange(menuClick_, false))
+            return;
+        if (std::exchange(pushClick_, false)) {
+            if (onPushSwitch && getLocalBounds().contains(e.getPosition()))
+                onPushSwitch();
+            return;
+        }
+        const bool fireShiftPush = std::exchange(shiftClickCandidate_, false)
+                                   && !e.mouseWasDraggedSinceMouseDown()
+                                   && getLocalBounds().contains(e.getPosition());
+        juce::Slider::mouseUp(e);
+        if (fireShiftPush && onPushSwitch)
+            onPushSwitch();
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) juce::Slider::mouseDoubleClick(e);
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown() && !e.mods.isMiddleButtonDown()
+            && !e.mods.isCommandDown() && !e.mods.isShiftDown()) {
+            juce::Slider::mouseDoubleClick(e);
+        }
     }
 
 private:
     bool menuClick_ = false;
+    bool pushClick_ = false;
+    bool shiftClickCandidate_ = false;
 };
 
 class An1xPanel : public juce::Component {
@@ -72,6 +103,9 @@ public:
     juce::Rectangle<float> getMdspStripRect() const { return mdspStripRect_; }
     int hitTestSchematicStage(juce::Point<float> p) const;
     static juce::String getMdspRightLabel(bool romLoaded, bool fxActive, bool hovered);
+    static juce::String knobMatrixParamTitle(int groupLedIdx, int knobIdx);
+    static juce::String formatKnobMatrixValue(int groupLedIdx, int knobIdx, double norm0to1);
+    void releaseLatchedSwitches();
     juce::PopupMenu::Options makePatchBrowserOptions(juce::Component* target,
                                                      juce::Rectangle<int> localAnchor = {}) const;
     void openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor = {});
@@ -183,6 +217,8 @@ private:
     void rebuildStaticBackdropIfNeeded(float scale);
     void openRomChooser();
     void openUnisonModelMenu();
+    void openSceneActionsMenu(juce::Component* anchor);
+    void openPerfComboMenu(An1xButton* anchor);
     void toggleMdspEffects();
     void applySnapshotToControls(float activeKnobNorm);
     void pulseHardwareSwitch(openan1x::AN1xBoard::SwitchId sw);

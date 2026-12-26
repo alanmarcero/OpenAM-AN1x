@@ -439,7 +439,8 @@ public:
             }
             if (count <= 260) {
                 const int step = count <= 130 ? 5 : 10;
-                const int anchor = (lo == 0 && hi == 254) ? 127 : 0;
+                const int anchor = (lo < 0 && hi > 0) ? 0
+                                 : ((lo >= 0 && ((hi - lo) % 2 == 0)) ? (lo + hi) / 2 : 0);
                 int prev = lo - 1;
                 auto pushInt = [&](int v) {
                     v = juce::jlimit(lo, hi, v);
@@ -450,14 +451,32 @@ public:
                 };
                 pushInt(lo);
                 const int firstDisp = static_cast<int>(std::ceil(static_cast<double>(lo - anchor) / static_cast<double>(step))) * step;
-                for (int d = firstDisp; anchor + d < hi; d += step)
+                for (int d = firstDisp; anchor + d < hi; d += step) {
+                    if (anchor != 0 && anchor + d > anchor && prev < anchor)
+                        pushInt(anchor);
                     pushInt(anchor + d);
+                }
+                if (anchor > lo && anchor < hi && prev < anchor)
+                    pushInt(anchor);
                 pushInt(hi);
                 return;
             }
         }
-        for (int i = 0; i <= 20; ++i)
-            addValue(static_cast<float>(i) / 20.0f);
+        const bool hasZeroCenter = range.start < 0.0f && range.end > 0.0f;
+        const float zeroNorm = hasZeroCenter ? std::clamp(parameter.convertTo0to1(0.0f), 0.0f, 1.0f) : -1.0f;
+        bool zeroInserted = !hasZeroCenter;
+        for (int i = 0; i <= 20; ++i) {
+            const float norm = static_cast<float>(i) / 20.0f;
+            if (!zeroInserted && zeroNorm < norm - 1e-4f) {
+                addValue(zeroNorm);
+                zeroInserted = true;
+            }
+            if (!zeroInserted && std::fabs(zeroNorm - norm) <= 1e-4f)
+                zeroInserted = true;
+            addValue(norm);
+        }
+        if (!zeroInserted)
+            addValue(zeroNorm);
     }
 
     bool applyValueMenuItem(juce::StringRef id, int selection, const std::vector<float> &values,
@@ -498,6 +517,36 @@ public:
         return true;
     }
 
+    juce::String formattedValueFor(juce::StringRef id) const
+    {
+        const auto *entry = find(id);
+        if (entry == nullptr)
+            return {};
+        const float norm = entry->parameter.convertTo0to1(entry->effectiveValue());
+        const auto txt = entry->parameter.getText(norm, 64).trim();
+        return txt.isNotEmpty() ? txt : juce::String(entry->effectiveValue());
+    }
+
+    bool setParamFromText(juce::StringRef id, const juce::String &text)
+    {
+        auto *entry = find(id);
+        const auto trimmed = text.trim();
+        if (entry == nullptr || trimmed.isEmpty())
+            return false;
+        float norm = entry->parameter.getValueForText(trimmed);
+        if (!std::isfinite(norm))
+            return false;
+        const auto numeric = trimmed.retainCharacters("0123456789.-+");
+        if (norm <= 0.0f && numeric.isNotEmpty() && std::fabs(numeric.getFloatValue()) > 1e-6f) {
+            const auto rng = entry->parameter.getNormalisableRange();
+            const float raw = numeric.getFloatValue();
+            if (raw > rng.start)
+                norm = entry->parameter.convertTo0to1(std::clamp(raw, rng.start, rng.end));
+        }
+        setNormalizedParam(*entry, norm);
+        return true;
+    }
+
     bool copyParamValue(juce::StringRef id)
     {
         auto *entry = find(id);
@@ -524,26 +573,20 @@ public:
         auto *entry = find(id);
         if (entry == nullptr)
             return;
+        const auto currentText = formattedValueFor(id);
         auto *aw = new juce::AlertWindow("Enter Value: " + entry->parameter.getName(64),
-                                         "Current: " + entry->parameter.getCurrentValueAsText(),
+                                         "Current: " + currentText,
                                          juce::MessageBoxIconType::NoIcon, &anchor);
-        aw->addTextEditor("val", juce::String(entry->effectiveValue()), "Value:");
+        aw->addTextEditor("val", currentText, "Value:");
         aw->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
         aw->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         aw->enterModalState(true,
-            juce::ModalCallbackFunction::create([this, aw, paramId = std::move(id),
+            juce::ModalCallbackFunction::create([this, paramId = std::move(id),
+                                                 safeAw = juce::Component::SafePointer<juce::AlertWindow>(aw),
                                                  safe = juce::Component::SafePointer<juce::Component>(&anchor)](int res) {
-                if (res != 1 || safe == nullptr)
+                if (res != 1 || safe == nullptr || safeAw == nullptr)
                     return;
-                auto *e = find(paramId);
-                if (e == nullptr)
-                    return;
-                const auto txt = aw->getTextEditorContents("val").trim();
-                if (txt.isEmpty())
-                    return;
-                const auto rng = e->parameter.getNormalisableRange();
-                const float parsed = std::clamp(txt.getFloatValue(), rng.start, rng.end);
-                setNormalizedParam(*e, e->parameter.convertTo0to1(parsed));
+                setParamFromText(paramId, safeAw->getTextEditorContents("val"));
             }),
             true);
     }

@@ -105,6 +105,9 @@ public:
     void setLedLit(bool lit);
     void setActive(bool active);
     void setPromptHighlight(bool prompt);
+    void setHoldable(bool holdable) noexcept { holdable_ = holdable; }
+    void setLatched(bool latched, bool notify = true);
+    bool isLatched() const noexcept { return latched_; }
     bool isLedLit() const { return ledLit_; }
 
     std::function<void(bool pressed)> onStateChange;
@@ -122,11 +125,13 @@ private:
     Style style_;
     juce::Colour tileBg_{ Palette::kBandDark };
     juce::Colour tileInk_{ Palette::kSilkWhite };
-    bool ledLit_  = false;
-    bool active_  = false;
-    bool prompt_  = false;
-    bool pressed_ = false;
-    bool hovered_ = false;
+    bool ledLit_   = false;
+    bool active_   = false;
+    bool prompt_   = false;
+    bool holdable_ = false;
+    bool latched_  = false;
+    bool pressed_  = false;
+    bool hovered_  = false;
 };
 
 // Authentic 6-position AN1x teardrop Edit Rotary selector with clickable menu rows

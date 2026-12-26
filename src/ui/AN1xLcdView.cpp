@@ -273,7 +273,9 @@ void AN1xLcdView::paint(juce::Graphics& g) {
     drawLcdGlass(g, getLocalBounds().toFloat());
 }
 
-void AN1xLcdView::mouseDown(const juce::MouseEvent&) {
+void AN1xLcdView::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     if (onClick) onClick();
 }
 

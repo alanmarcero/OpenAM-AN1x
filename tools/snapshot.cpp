@@ -1068,6 +1068,72 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         std::printf("Tail: output falls below -60 dBFS %.1f s after note-off; tail %.0f s\n", ring, tail);
         check(ring < tail, "The longest release through the MDSP delay and reverb at maximum ends within the tail");
     }
+
+    // 16. AN1X-c10, AN1X-c9/c11, ATC1-c11, and overlay/button guard checks
+    {
+        check(an1xui::An1xPanel::formatKnobMatrixValue(0, 2, 0.0) == "VCO1"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(0, 4, 0.0) == "sine"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(1, 0, 0.0) == "ONLY"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(1, 3, 1.0) == "LFO2"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(2, 0, 0.30) == "Pulse"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(2, 2, 0.5) == "0 ct"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(4, 5, 0.0) == "LPF24"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(4, 5, 1.0) == "BEF"
+                  && an1xui::An1xPanel::formatKnobMatrixValue(5, 6, 64.0 / 127.0) == "0"
+                  && an1xui::An1xPanel::knobMatrixParamTitle(4, 5) == "MIX/VCF: VCF Type",
+              "AN1X-c10: 8x8 knob matrix formats authentic AN1x parameter scales across groups");
+
+        check(proc.midiCc().setParamFromText("master_volume", "50")
+                  && std::fabs(proc.apvts.getRawParameterValue("master_volume")->load() - 0.50f) < 0.01f
+                  && proc.midiCc().setParamFromText("openam_unison_spread", "75%")
+                  && std::fabs(proc.apvts.getRawParameterValue("openam_unison_spread")->load() - 75.0f) < 0.1f
+                  && proc.midiCc().setParamFromText("openam_unison_detune", "14 ct")
+                  && std::fabs(proc.apvts.getRawParameterValue("openam_unison_detune")->load() - 14.0f) < 0.1f,
+              "ATC1-c11: setParamFromText parses human-formatted %, ct, and 0..150% entries cleanly");
+        proc.midiCc().resetParamToDefault("master_volume");
+
+        const int minW = int(std::lround(double(OpenAN1xEditor::kWidth) * 0.65));
+        const int minH = int(std::lround(double(OpenAN1xEditor::kHeight) * 0.65));
+        ed.setSize(minW, minH);
+        ed.setBrowserOverlayVisible(true);
+        const bool escClosedBrowser = ed.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        ed.setSettingsOverlayVisible(true);
+        bool settingsFitsMin = false;
+        int overlayMenuPresses = 0;
+        for (auto* ch : ed.getChildren()) {
+            if (auto* sd = dynamic_cast<suite::ExtendedSettingsDialog*>(ch); sd != nullptr && sd->isVisible()) {
+                const auto shown = ed.getLocalArea(sd, sd->getLocalBounds());
+                settingsFitsMin = ed.getLocalBounds().withTrimmedTop(OpenAN1xEditor::kToolbarH).contains(shown);
+                std::function<void(juce::Component&)> testBtns = [&](juce::Component& root) {
+                    if (auto* b = dynamic_cast<juce::Button*>(&root)) {
+                        const auto saved = b->onClick;
+                        b->onClick = [&overlayMenuPresses] { ++overlayMenuPresses; };
+                        const auto at = b->getLocalBounds().getCentre().toFloat();
+                        const auto now = juce::Time::getCurrentTime();
+                        for (int mods : { int(juce::ModifierKeys::rightButtonModifier),
+                                          juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier }) {
+                            const juce::MouseEvent ev(juce::Desktop::getInstance().getMainMouseSource(), at,
+                                                      juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                      b, b, now, at, now, 1, false);
+                            static_cast<juce::Component*>(b)->mouseDown(ev);
+                            static_cast<juce::Component*>(b)->mouseUp(ev);
+                        }
+                        b->onClick = saved;
+                    }
+                    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+                        for (int i = 0; i < tabs->getNumTabs(); ++i)
+                            if (auto* page = tabs->getTabContentComponent(i)) testBtns(*page);
+                    }
+                    for (auto* sub : root.getChildren()) testBtns(*sub);
+                };
+                testBtns(*sd);
+            }
+        }
+        const bool escClosedSettings = ed.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        ed.setSize(OpenAN1xEditor::kWidth, OpenAN1xEditor::kHeight);
+        check(escClosedBrowser && escClosedSettings && settingsFitsMin && overlayMenuPresses == 0,
+              "Overlays fit at 65% zoom, close on Esc, and ignore right-click/Alt-click on all buttons");
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {

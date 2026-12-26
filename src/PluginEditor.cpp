@@ -173,7 +173,11 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
     panicBtn_ = std::make_unique<An1xButton>("PANIC", An1xButton::Style::UtilitySwitch);
     panicBtn_->setTooltip("All Notes Off / Silence all 10 VOP3 voices");
-    panicBtn_->onClick = [this] { processor_.sendAllNotesOff(); syncFromProcessor(); };
+    panicBtn_->onClick = [this] {
+        releaseLatchedSwitches();
+        processor_.sendAllNotesOff();
+        syncFromProcessor();
+    };
     addAndMakeVisible(*panicBtn_);
 
     static constexpr const char* kScaleLabels[3] = { "75%", "100%", "125%" };
@@ -197,23 +201,31 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     addAndMakeVisible(masterSlider_);
     masterAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.apvts, "master_volume", masterSlider_);
-    masterSlider_.onValueChange = [this] { repaint(); };
+    masterSlider_.onValueChange = [this] {
+        if (masterSlider_.isMouseOverOrDragging()) notifySliderHover(&masterSlider_, true);
+        repaint();
+    };
 
     scene2Btn_ = std::make_unique<An1xButton>("2", An1xButton::Style::ScenePill);
-    scene2Btn_->setTooltip("Scene 2 — secondary scene snapshot");
+    scene2Btn_->setTooltip("Scene 2 — secondary scene snapshot (Shift-click hold for Scene Load; right-click Scene Store/Swap)");
+    scene2Btn_->setHoldable(true);
+    scene2Btn_->onRightClick = [this] { openSceneActionsMenu(scene2Btn_.get()); };
     bindHardwareSwitch(scene2Btn_, SwitchId::Scene2);
     addAndMakeVisible(*scene2Btn_);
 
     sceneCtrlBtn_ = std::make_unique<An1xButton>("CTRL", An1xButton::Style::CtrlPill);
-    sceneCtrlBtn_->setTooltip("Scene Control — press Scene 1 + Scene 2 simultaneously for Mod-Wheel Scene Morph");
+    sceneCtrlBtn_->setTooltip("Scene Control — press Scene 1 + Scene 2 simultaneously for Mod-Wheel Scene Morph (right-click Scene Store/Swap)");
     sceneCtrlBtn_->onClick = [this] {
         processor_.triggerSceneControlMorph();
         syncFromProcessor();
     };
+    sceneCtrlBtn_->onRightClick = [this] { openSceneActionsMenu(sceneCtrlBtn_.get()); };
     addAndMakeVisible(*sceneCtrlBtn_);
 
     scene1Btn_ = std::make_unique<An1xButton>("1", An1xButton::Style::ScenePill);
-    scene1Btn_->setTooltip("Scene 1 — primary scene snapshot");
+    scene1Btn_->setTooltip("Scene 1 — primary scene snapshot (Shift-click hold for Scene Load; right-click Scene Store/Swap)");
+    scene1Btn_->setHoldable(true);
+    scene1Btn_->onRightClick = [this] { openSceneActionsMenu(scene1Btn_.get()); };
     bindHardwareSwitch(scene1Btn_, SwitchId::Scene1);
     addAndMakeVisible(*scene1Btn_);
 
@@ -223,14 +235,21 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         k.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         k.setDoubleClickReturnValue(true, 0.5);
-        k.setTooltip("AN1x Control Knob " + juce::String(i + 1) + " (10-bit ADC)");
+        k.setTooltip("AN1x Control Knob " + juce::String(i + 1)
+                     + " (10-bit ADC; Shift-click or Cmd/Ctrl-click previews parameter on LCD)");
         k.addMouseListener(&knobHoverListener_, false);
+        k.onPushSwitch = [this, i] {
+            lastMovedKnob_ = i;
+            pulseHardwareSwitch(SwitchId(int(SwitchId::Knob1) + i));
+        };
         addAndMakeVisible(k);
         knobAttachments_[size_t(i)] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
             processor_.apvts, "knob_" + juce::String(i + 1), k);
         k.onValueChange = [this, i] {
             lastMovedKnob_ = i;
             processor_.setHardwareKnob(i, float(knobs_[size_t(i)].getValue()));
+            if (knobs_[size_t(i)].isMouseOverOrDragging())
+                notifySliderHover(&knobs_[size_t(i)], true);
             repaint();
         };
     }
@@ -240,6 +259,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
         const auto& spec = kGroupTiles[size_t(i)];
         groupBtns_[size_t(i)] = std::make_unique<An1xButton>(spec.label, An1xButton::Style::GroupTile);
         groupBtns_[size_t(i)]->setTileColour(juce::Colour(spec.bg), juce::Colour(spec.ink));
+        groupBtns_[size_t(i)]->setTooltip(juce::String("Knob Parameter Group: ") + spec.label);
         bindHardwareSwitch(groupBtns_[size_t(i)], spec.sw);
         addAndMakeVisible(*groupBtns_[size_t(i)]);
     }
@@ -253,25 +273,35 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
 
     // Center-right Program Change 4x3 Keypad + 2x2 Performance Switches
     for (int i = 0; i < 12; ++i) {
-        keypadBtns_[size_t(i)] = std::make_unique<An1xButton>(kKeypadSpecs[size_t(i)].keyLabel,
+        const auto& kp = kKeypadSpecs[size_t(i)];
+        keypadBtns_[size_t(i)] = std::make_unique<An1xButton>(kp.keyLabel,
                                                               An1xButton::Style::KeypadPill);
-        bindHardwareSwitch(keypadBtns_[size_t(i)], kKeypadSpecs[size_t(i)].sw);
+        keypadBtns_[size_t(i)]->setTooltip(
+            kp.botLegend[0] != '\0'
+                ? (juce::String("Program Change / Data ") + kp.keyLabel + " (" + kp.botLegend + ")")
+                : (juce::String("Program Change Keypad ") + kp.keyLabel));
+        bindHardwareSwitch(keypadBtns_[size_t(i)], kp.sw);
         addAndMakeVisible(*keypadBtns_[size_t(i)]);
     }
 
     portaBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
-    portaBtn_->setTooltip("Portamento On/Off");
+    portaBtn_->setTooltip("Portamento On/Off (Shift-click hold; right-click for PORTAMENTO + LAYER Demo Mode)");
+    portaBtn_->setHoldable(true);
+    portaBtn_->onRightClick = [this] { openPerfComboMenu(portaBtn_.get()); };
     bindHardwareSwitch(portaBtn_, SwitchId::Portamento);
     addAndMakeVisible(*portaBtn_);
 
     // Authentic 1997 AN1x hardware uses a brushed silver-grey keycap for LAYER
     layerBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPillSilver);
-    layerBtn_->setTooltip("Layer Mode: Single, Unison, Dual, Dual Unison, Split or Split Unison");
+    layerBtn_->setTooltip("Layer Mode: Single, Unison, Dual, Dual Unison, Split or Split Unison (Shift-click hold; right-click for Demo Mode)");
+    layerBtn_->setHoldable(true);
+    layerBtn_->onRightClick = [this] { openPerfComboMenu(layerBtn_.get()); };
     bindHardwareSwitch(layerBtn_, SwitchId::Layer);
     addAndMakeVisible(*layerBtn_);
 
     storeBtn_ = std::make_unique<An1xButton>("", An1xButton::Style::PerfPill);
-    storeBtn_->setTooltip("Store Voice to Battery-Backed SRAM");
+    storeBtn_->setTooltip("Store Voice to Battery-Backed SRAM (Shift-click hold + SCENE 1/2 for Scene Store)");
+    storeBtn_->setHoldable(true);
     bindHardwareSwitch(storeBtn_, SwitchId::Store);
     storeBtn_->onRightClick = [] {}; // A menu click must not start a store job.
     addAndMakeVisible(*storeBtn_);
@@ -341,9 +371,18 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
         processor_.apvts, "openam_unison_detune", unisonDetuneSlider_);
     unisonSpreadAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.apvts, "openam_unison_spread", unisonSpreadSlider_);
-    unisonVoicesSlider_.onValueChange = [this] { repaint(); };
-    unisonDetuneSlider_.onValueChange = [this] { repaint(); };
-    unisonSpreadSlider_.onValueChange = [this] { repaint(); };
+    unisonVoicesSlider_.onValueChange = [this] {
+        if (unisonVoicesSlider_.isMouseOverOrDragging()) notifySliderHover(&unisonVoicesSlider_, true);
+        repaint();
+    };
+    unisonDetuneSlider_.onValueChange = [this] {
+        if (unisonDetuneSlider_.isMouseOverOrDragging()) notifySliderHover(&unisonDetuneSlider_, true);
+        repaint();
+    };
+    unisonSpreadSlider_.onValueChange = [this] {
+        if (unisonSpreadSlider_.isMouseOverOrDragging()) notifySliderHover(&unisonSpreadSlider_, true);
+        repaint();
+    };
 
     // Bottom-left authentic performance wing + 61-key synthesizer keybed
     pitchWheel_.setTooltip("Pitch Bend Wheel (spring-return to center)");
@@ -397,6 +436,13 @@ void An1xPanel::pulseHardwareSwitch(SwitchId sw) {
     processor_.setPanelSwitch(sw, true);
     processor_.setPanelSwitch(sw, false);
     syncFromProcessor();
+}
+
+void An1xPanel::releaseLatchedSwitches() {
+    for (An1xButton* btn : { scene1Btn_.get(), scene2Btn_.get(), portaBtn_.get(), layerBtn_.get(), storeBtn_.get() }) {
+        if (btn != nullptr && btn->isLatched())
+            btn->setLatched(false, true);
+    }
 }
 
 void An1xPanel::bindHardwareSwitch(std::unique_ptr<An1xButton>& btn, SwitchId sw) {
@@ -709,20 +755,38 @@ void An1xPanel::mouseExit(const juce::MouseEvent&) {
 }
 
 void An1xPanel::mouseDown(const juce::MouseEvent& e) {
+    const bool fxZone = mdspStripRect_.contains(e.position) || hitTestSchematicStage(e.position) == 4;
+    if (fxZone && (e.mods.isPopupMenu() || e.mods.isAltDown())) {
+        processor_.midiCc().showMenu("fx_enabled", *this, localAreaToGlobal(juce::Rectangle<int>(e.x, e.y, 1, 1)));
+        return;
+    }
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     const auto presetClickArea = presetBarRect_.withTrimmedRight(52.0f);
     if (presetClickArea.contains(e.position)) {
         if (snap_.romLoaded) { openPatchBrowser(this, presetClickArea.toNearestInt()); return; }
         openRomChooser();
         return;
     }
-    const bool fxZone = mdspStripRect_.contains(e.position) || hitTestSchematicStage(e.position) == 4;
-    if (fxZone && (e.mods.isPopupMenu() || e.mods.isAltDown())) {
-        processor_.midiCc().showMenu("fx_enabled", *this, localAreaToGlobal(juce::Rectangle<int>(e.x, e.y, 1, 1)));
-        return;
-    }
     if (mdspStripRect_.contains(e.position)) {
         if (!snap_.romLoaded) { openRomChooser(); return; }
         toggleMdspEffects();
+        return;
+    }
+    for (int idx = 0; idx < 8; ++idx) {
+        const auto& card = knobCardRects_[size_t(idx)];
+        if (!card.contains(e.position) || knobs_[size_t(idx)].getBounds().toFloat().contains(e.position))
+            continue;
+        const float relY = e.position.y - card.getY();
+        const bool rightHalf = (e.position.x - card.getX()) >= card.getWidth() * 0.5f;
+        const SwitchId targetGroup = (relY < 24.5f)  ? (rightHalf ? SwitchId::PtLfo : SwitchId::SyncFm)
+                                   : (relY < 50.5f)  ? (rightHalf ? SwitchId::Vco2  : SwitchId::Vco1)
+                                   : (relY < 81.0f)  ? (rightHalf ? SwitchId::MixVcf : SwitchId::Vcf)
+                                   : (relY < 103.0f && !rightHalf) ? SwitchId::Vca
+                                                                   : SwitchId::Assign;
+        lastMovedKnob_ = idx;
+        pulseHardwareSwitch(targetGroup);
+        pulseHardwareSwitch(SwitchId(int(SwitchId::Knob1) + idx));
         return;
     }
     const int stage = hitTestSchematicStage(e.position);
@@ -772,11 +836,14 @@ void An1xPanel::openRomChooser() {
 juce::PopupMenu::Options An1xPanel::makePatchBrowserOptions(juce::Component* target,
                                                             juce::Rectangle<int> localAnchor) const {
     auto* self = const_cast<An1xPanel*>(this);
+    auto* effTarget = (target != nullptr) ? target : self;
     auto opts = juce::PopupMenu::Options()
-        .withTargetComponent(target != nullptr ? target : self)
+        .withTargetComponent(effTarget)
         .withDeletionCheck(*self);
     if (!localAnchor.isEmpty()) {
         opts = opts.withTargetScreenArea(localAreaToGlobal(localAnchor));
+    } else if (effTarget != self) {
+        opts = opts.withTargetScreenArea(effTarget->localAreaToGlobal(effTarget->getLocalBounds()));
     }
     return opts;
 }
@@ -802,7 +869,7 @@ void An1xPanel::openUnisonModelMenu() {
     menu.addItem(12, "Lock / MIDI CC...");
 
     juce::Component::SafePointer<An1xPanel> safeThis(this);
-    menu.showMenuAsync(makePatchBrowserOptions(unisonModelBtn_.get()),
+    menu.showMenuAsync(makePatchBrowserOptions(unisonModelBtn_.get()).withTargetComponent(unisonModelBtn_.get()),
         [safeThis](int res) {
             if (safeThis == nullptr || safeThis->shuttingDown_ || res == 0) return;
             if (res == 12) {
@@ -826,6 +893,64 @@ void An1xPanel::openUnisonModelMenu() {
         });
 }
 
+void An1xPanel::openSceneActionsMenu(juce::Component* anchor) {
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&lookAndFeel_);
+    menu.addSectionHeader("AN1x SCENE COMBINATIONS");
+    menu.addItem(1, "Scene Control Morph (SCENE 1 + SCENE 2)", snap_.romLoaded,
+                 snap_.romLoaded && snap_.ledScene1 && snap_.ledScene2);
+    menu.addItem(2, "Store Current Sound -> Scene 1 (STORE + SCENE 1)", snap_.romLoaded);
+    menu.addItem(3, "Store Current Sound -> Scene 2 (STORE + SCENE 2)", snap_.romLoaded);
+    menu.addItem(4, "Firmware Scene Swap Prompt (STORE + SCENE 1 + 2)", snap_.romLoaded);
+    menu.addSeparator();
+    menu.addItem(5, "Hold SCENE 1 for Scene Load (enter Voice # + YES)", snap_.romLoaded,
+                 scene1Btn_ != nullptr && scene1Btn_->isLatched());
+    menu.addItem(6, "Hold SCENE 2 for Scene Load (enter Voice # + YES)", snap_.romLoaded,
+                 scene2Btn_ != nullptr && scene2Btn_->isLatched());
+    menu.addSeparator();
+    menu.addItem(7, "Instant Copy Scene 1 -> Scene 2");
+    menu.addItem(8, "Instant Swap Scene 1 <-> Scene 2");
+
+    auto* effTarget = (anchor != nullptr) ? anchor : sceneCtrlBtn_.get();
+    juce::Component::SafePointer<An1xPanel> safeThis(this);
+    menu.showMenuAsync(makePatchBrowserOptions(effTarget).withTargetComponent(effTarget),
+        [safeThis](int res) {
+            if (safeThis == nullptr || safeThis->shuttingDown_ || res == 0) return;
+            if (res == 1) safeThis->processor_.triggerSceneControlMorph();
+            if (res == 2) safeThis->processor_.triggerSceneStorePrompt(1);
+            if (res == 3) safeThis->processor_.triggerSceneStorePrompt(2);
+            if (res == 4) safeThis->processor_.triggerFirmwareSceneSwapPrompt();
+            if (res == 5 && safeThis->scene1Btn_)
+                safeThis->scene1Btn_->setLatched(!safeThis->scene1Btn_->isLatched(), true);
+            if (res == 6 && safeThis->scene2Btn_)
+                safeThis->scene2Btn_->setLatched(!safeThis->scene2Btn_->isLatched(), true);
+            if (res == 7) safeThis->processor_.copyScene1To2();
+            if (res == 8) safeThis->processor_.swapScenes();
+            safeThis->syncFromProcessor();
+        });
+}
+
+void An1xPanel::openPerfComboMenu(An1xButton* anchor) {
+    juce::PopupMenu menu;
+    menu.setLookAndFeel(&lookAndFeel_);
+    menu.addSectionHeader("AN1x SWITCH COMBINATIONS");
+    menu.addItem(1, "Enter Demo Mode (PORTAMENTO + LAYER)", snap_.romLoaded);
+    if (anchor != nullptr)
+        menu.addItem(2, "Hold Switch Down (Shift-Click Toggle)", true, anchor->isLatched());
+
+    auto* effTarget = (anchor != nullptr) ? static_cast<juce::Component*>(anchor) : static_cast<juce::Component*>(this);
+    juce::Component::SafePointer<An1xPanel> safeThis(this);
+    juce::Component::SafePointer<An1xButton> safeBtn(anchor);
+    menu.showMenuAsync(makePatchBrowserOptions(effTarget).withTargetComponent(effTarget),
+        [safeThis, safeBtn](int res) {
+            if (safeThis == nullptr || safeThis->shuttingDown_ || res == 0) return;
+            if (res == 1) safeThis->processor_.triggerDemoMode();
+            if (res == 2 && safeBtn != nullptr)
+                safeBtn->setLatched(!safeBtn->isLatched(), true);
+            safeThis->syncFromProcessor();
+        });
+}
+
 void An1xPanel::openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor) {
     const auto names = processor_.getAllVoiceNames();
     const int current = processor_.getCurrentProgram();
@@ -843,8 +968,9 @@ void An1xPanel::openPatchBrowser(juce::Component* target, juce::Rectangle<int> l
         root.addSubMenu(juce::String::formatted("Voices %03d - %03d", start + 1, start + 16), sub);
     }
 
+    auto* effTarget = (target != nullptr) ? target : this;
     juce::Component::SafePointer<An1xPanel> safeThis(this);
-    root.showMenuAsync(makePatchBrowserOptions(target, localAnchor),
+    root.showMenuAsync(makePatchBrowserOptions(target, localAnchor).withTargetComponent(effTarget),
         [safeThis](int res) {
             if (safeThis == nullptr || safeThis->shuttingDown_ || res < 1 || res > 128) return;
             safeThis->processor_.setCurrentProgram(res - 1);
@@ -1222,14 +1348,15 @@ void An1xPanel::drawKnobCard(juce::Graphics& g, int idx, juce::Rectangle<float> 
     // Band 3 left (VCA white bar)
     drawSideLabel(b3L.reduced(3.5f, 1.0f), leg.vca, darkInk, juce::Justification::centredLeft, 9.0f);
 
-    // Band 4 bottom gold strip: show ASSIGN 1..8 normally, or live 0..127 value while dragging/hovering knob!
+    // Band 4 bottom gold strip: show ASSIGN 1..8 normally, or live AN1x parameter scale while hovering/dragging!
     if (knobs_[size_t(idx)].isMouseOverOrDragging()) {
-        const int v127 = int(std::lround(knobs_[size_t(idx)].getValue() * 127.0));
+        const int grp = (activeGroup >= 0 && activeGroup < 8) ? activeGroup : 5;
+        const auto valTxt = formatKnobMatrixValue(grp, idx, knobs_[size_t(idx)].getValue());
         g.setColour(juce::Colour(0xFF111824));
-        g.fillRoundedRectangle(b4.reduced(16.0f, 3.0f), 2.5f);
+        g.fillRoundedRectangle(b4.reduced(10.0f, 3.0f), 2.5f);
         g.setColour(juce::Colour(Palette::kLogoGoldHi));
-        g.setFont(fontSemiCondensed(11.0f));
-        g.drawText(juce::String(v127), b4.toNearestInt(), juce::Justification::centred);
+        g.setFont(fontSemiCondensed(10.6f));
+        g.drawFittedText(valTxt, b4.reduced(12.0f, 3.0f).toNearestInt(), juce::Justification::centred, 1);
         return;
     }
     drawSideLabel(b4.reduced(2.0f, 1.0f), leg.assign, darkInk, juce::Justification::centred, 10.2f);
@@ -1815,6 +1942,90 @@ void An1xPanel::setScrollWheelEnabled(bool enabled) {
     modWheel_.setScrollWheelEnabled(enabled);
 }
 
+juce::String An1xPanel::knobMatrixParamTitle(int groupLedIdx, int knobIdx) {
+    static constexpr const char* kGroupNames[8] = {
+        "PEG/LFO", "SYNC/FM", "VCO1", "VCO2", "MIX/VCF", "VCF", "VCA", "ASSIGN"
+    };
+    static constexpr const char* kParamNames[8][8] = {
+        { "PEG Decay", "PEG Depth", "PEG Sw", "Port Time", "LFO1 Wave", "LFO1 Spd", "LFO1 Dly", "LFO2 Spd" },
+        { "Algorithm", "Sync Pitch", "Sync Pitch Depth", "Sync Pitch Src", "Sync Pmod Sw", "FM Depth", "FM Src1", "FM Src2" },
+        { "Wave", "Pitch", "Fine", "Edge", "PW", "PWM Depth", "PWM Src", "Pmod Depth" },
+        { "Wave", "Pitch", "Fine", "Edge", "PW", "PWM Depth", "PWM Src", "Pmod Depth" },
+        { "VCO1 Level", "VCO2 Level", "Ring Mod", "Noise Level", "HPF", "VCF Type", "Fmod Depth", "Key Track" },
+        { "FEG Attack", "FEG Decay", "FEG Sustain", "FEG Release", "VCF Cutoff", "Resonance", "FEG Depth", "FEG Vel Sens" },
+        { "AEG Attack", "AEG Decay", "AEG Sustain", "AEG Release", "Feedback", "Volume", "Amod Depth", "AEG Vel Sens" },
+        { "ASSIGN 1", "ASSIGN 2", "ASSIGN 3", "ASSIGN 4", "ASSIGN 5", "ASSIGN 6", "ASSIGN 7", "ASSIGN 8" }
+    };
+    const int g = std::clamp(groupLedIdx, 0, 7);
+    const int k = std::clamp(knobIdx, 0, 7);
+    if (g == 7) return kParamNames[7][k];
+    return juce::String(kGroupNames[g]) + ": " + kParamNames[g][k];
+}
+
+juce::String An1xPanel::formatKnobMatrixValue(int groupLedIdx, int knobIdx, double norm0to1) {
+    const double n = std::clamp(norm0to1, 0.0, 1.0);
+    const int v127 = std::clamp(int(std::lround(n * 127.0)), 0, 127);
+    const int g = std::clamp(groupLedIdx, 0, 7);
+    const int k = std::clamp(knobIdx, 0, 7);
+
+    auto fmtSigned = [](int v, const char* unit = "") {
+        if (v > 0) return "+" + juce::String(v) + unit;
+        return juce::String(v) + unit;
+    };
+    auto pickChoice = [v127](const char* const* items, int count) -> juce::String {
+        const int idx = std::clamp((v127 * count) / 128, 0, count - 1);
+        return items[idx];
+    };
+
+    static constexpr const char* kLfo1Waves[21] = {
+        "sine", "sine+", "sine++", "sin180+", "sin180++",
+        "tri", "tri+", "tri++", "tri180+", "tri180++",
+        "squ", "squ++", "squ180++",
+        "saw dwn", "saw dwn++", "saw up", "saw up++",
+        "s/h", "s/h++", "s/h2", "s/h2++"
+    };
+    static constexpr const char* kPegSw[3]      = { "VCO1", "VCO2", "both" };
+    static constexpr const char* kAlgs[4]       = { "ONLY", "BOTH", "VCO1", "VCO2" };
+    static constexpr const char* kModSrc[5]     = { "Fixed", "PEG", "FEG", "LFO1", "LFO2" };
+    static constexpr const char* kPwmSrc[5]     = { "PW", "PEG", "FEG", "LFO1", "LFO2" };
+    static constexpr const char* kSyncPmodSw[3] = { "mastr", "slave", "both" };
+    static constexpr const char* kVcoWaves[4]   = { "Saw", "Pulse", "Saw2", "Mix" };
+    static constexpr const char* kVcfTypes[6]   = { "LPF24", "LPF18", "LPF12", "BPF", "HPF12", "BEF" };
+
+    if (g == 0) { // PEG/LFO
+        if (k == 0) return fmtSigned(v127 - 64);
+        if (k == 1) return fmtSigned(v127 - 64, " st");
+        if (k == 2) return pickChoice(kPegSw, 3);
+        if (k == 4) return pickChoice(kLfo1Waves, 21);
+        return juce::String(v127);
+    }
+    if (g == 1) { // SYNC/FM
+        if (k == 0) return pickChoice(kAlgs, 4);
+        if (k == 1 || k == 2 || k == 5) return fmtSigned(v127 - 64);
+        if (k == 3 || k == 6 || k == 7) return pickChoice(kModSrc, 5);
+        return pickChoice(kSyncPmodSw, 3);
+    }
+    if (g == 2 || g == 3) { // VCO1 / VCO2
+        if (k == 0) return pickChoice(kVcoWaves, 4);
+        if (k == 1) return fmtSigned(v127 - 64, " st");
+        if (k == 2) return fmtSigned(std::clamp(int(std::lround((n - 0.5) * 100.0)), -50, 50), " ct");
+        if (k == 5) return fmtSigned(v127 - 64);
+        if (k == 6) return pickChoice(kPwmSrc, 5);
+        return juce::String(v127);
+    }
+    if (g == 4) { // MIX/VCF
+        if (k == 5) return pickChoice(kVcfTypes, 6);
+        if (k == 6) return fmtSigned(v127 - 64);
+        if (k == 7) return fmtSigned(std::clamp(int(std::lround(-32.0 + n * 95.0)), -32, 63));
+        return juce::String(v127);
+    }
+    if (g == 5 || g == 6) { // VCF / VCA
+        if (k == 6 || k == 7) return fmtSigned(v127 - 64);
+        return juce::String(v127);
+    }
+    return juce::String(v127); // ASSIGN 1..8
+}
+
 void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
     if (!onHoverInfo) return;
     if (!entered) {
@@ -1832,11 +2043,14 @@ void An1xPanel::notifySliderHover(juce::Component* comp, bool entered) {
     for (int i = 0; i < 8; ++i) {
         if (comp == &knobs_[static_cast<size_t>(i)]) {
             const juce::String id = "knob_" + juce::String(i + 1);
-            onHoverInfo("Control Knob " + juce::String(i + 1),
-                        juce::String(juce::roundToInt(knobs_[static_cast<size_t>(i)].getValue() * 100.0)) + "%",
+            const int activeGrp = getActiveKnobGroupIndex();
+            const int grp = (activeGrp >= 0 && activeGrp < 8) ? activeGrp : 5;
+            onHoverInfo(knobMatrixParamTitle(grp, i),
+                        formatKnobMatrixValue(grp, i, knobs_[static_cast<size_t>(i)].getValue()),
                         processor_.midiCc().assignment(id), processor_.midiCc().isLocked(id),
                         processor_.midiCc().isLearning(id),
-                        "AN1x Control Matrix 10-bit ADC knob (double-click reset, right-click for Lock/CC)");
+                        "AN1x Control Knob " + juce::String(i + 1)
+                            + " (Shift/Cmd-click previews on LCD, double-click center, right-click Lock/CC)");
             return;
         }
     }
@@ -1894,22 +2108,27 @@ public:
         : proc_(proc), onClose_(std::move(onClose)) {
         setTitle("AN1x Visual Editor");
         closeBtn_.setButtonText("Close");
+        closeBtn_.setTooltip("Close the AN1x Visual Editor (Esc)");
         closeBtn_.onClick = [this]() { setVisible(false); if (onClose_) onClose_(); };
         addAndMakeVisible(closeBtn_);
 
         copySceneBtn_.setButtonText("Copy Scene 1 -> 2");
+        copySceneBtn_.setTooltip("Copy Scene 1 parameters into Scene 2 in the live edit buffer");
         copySceneBtn_.onClick = [this]() { proc_.copyScene1To2(); repaint(); };
         addAndMakeVisible(copySceneBtn_);
 
         swapSceneBtn_.setButtonText("Swap Scene 1 <-> 2");
+        swapSceneBtn_.setTooltip("Exchange Scene 1 and Scene 2 parameters in the live edit buffer");
         swapSceneBtn_.onClick = [this]() { proc_.swapScenes(); repaint(); };
         addAndMakeVisible(swapSceneBtn_);
 
         expPolyBtn_.setButtonText("20-Voice Expanded Poly");
+        expPolyBtn_.setTooltip("Run a second synchronized dual-VOP3 board for 20-voice polyphony");
         expPolyBtn_.setToggleState(proc_.isExpandedPolyphony(), juce::dontSendNotification);
         expPolyBtn_.onClick = [this]() { proc_.setExpandedPolyphony(expPolyBtn_.getToggleState()); };
         addAndMakeVisible(expPolyBtn_);
 
+        midiLinkBox_.setTooltip("Mirror program and knob edits to an external hardware MIDI output");
         midiLinkBox_.addItem("AN Link: Off", 1);
         midiOutDevices_ = juce::MidiOutput::getAvailableDevices();
         for (int i = 0; i < midiOutDevices_.size(); ++i)
@@ -1926,6 +2145,7 @@ public:
 
         for (int t = 0; t < 4; ++t) {
             trackBtns_[static_cast<size_t>(t)].setButtonText("FEG Track " + juce::String(t + 1));
+            trackBtns_[static_cast<size_t>(t)].setTooltip("Select Free EG Track " + juce::String(t + 1) + " for curve drawing");
             trackBtns_[static_cast<size_t>(t)].onClick = [this, t]() { activeTrack_ = t; repaint(); };
             addAndMakeVisible(trackBtns_[static_cast<size_t>(t)]);
         }
@@ -2052,8 +2272,14 @@ public:
         matRect_ = r.toFloat();
     }
 
-    void mouseDown(const juce::MouseEvent& e) override { editAt(e.position); }
-    void mouseDrag(const juce::MouseEvent& e) override { editAt(e.position); }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) return;
+        editAt(e.position);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) return;
+        editAt(e.position);
+    }
 
 private:
     void editAt(juce::Point<float> p) {
@@ -2081,11 +2307,11 @@ private:
 
     OpenAN1xProcessor& proc_;
     std::function<void()> onClose_;
-    juce::TextButton closeBtn_, copySceneBtn_, swapSceneBtn_;
-    juce::ToggleButton expPolyBtn_;
+    suite::MenuGuard<juce::TextButton> closeBtn_, copySceneBtn_, swapSceneBtn_;
+    suite::MenuGuard<juce::ToggleButton> expPolyBtn_;
     juce::ComboBox midiLinkBox_;
     juce::Array<juce::MidiDeviceInfo> midiOutDevices_;
-    std::array<juce::TextButton, 4> trackBtns_;
+    std::array<suite::MenuGuard<juce::TextButton>, 4> trackBtns_;
     int activeTrack_ = 0;
     juce::Rectangle<float> fegRect_, seqRect_, matRect_;
 };
@@ -2251,9 +2477,27 @@ void OpenAN1xEditor::resized() {
     panel_.setCurrentScale(s);
 
     const auto overlayBounds = juce::Rectangle<int>(0, topH, b.getWidth(), availH).reduced(14, 10);
-    if (patchBrowser_) patchBrowser_->setBounds(overlayBounds);
-    if (settingsDialog_) settingsDialog_->setBounds(overlayBounds);
-    if (deepEditor_) deepEditor_->setBounds(overlayBounds);
+    auto fitOverlay = [&overlayBounds](juce::Component* c, int minW, int minH) {
+        if (c == nullptr) return;
+        c->setTransform({});
+        if (overlayBounds.getWidth() >= minW && overlayBounds.getHeight() >= minH) {
+            c->setBounds(overlayBounds);
+            return;
+        }
+        const float sc = std::min(static_cast<float>(overlayBounds.getWidth()) / static_cast<float>(minW),
+                                  static_cast<float>(overlayBounds.getHeight()) / static_cast<float>(minH));
+        const int logicalW = std::max(minW, static_cast<int>(std::floor(static_cast<float>(overlayBounds.getWidth()) / sc)));
+        const int logicalH = std::max(minH, static_cast<int>(std::floor(static_cast<float>(overlayBounds.getHeight()) / sc)));
+        const float ox = static_cast<float>(overlayBounds.getX())
+                       + (static_cast<float>(overlayBounds.getWidth()) - static_cast<float>(logicalW) * sc) * 0.5f;
+        const float oy = static_cast<float>(overlayBounds.getY())
+                       + (static_cast<float>(overlayBounds.getHeight()) - static_cast<float>(logicalH) * sc) * 0.5f;
+        c->setBounds(0, 0, logicalW, logicalH);
+        c->setTransform(juce::AffineTransform::scale(sc).translated(ox, oy));
+    };
+    fitOverlay(patchBrowser_.get(), 860, 414);
+    fitOverlay(settingsDialog_.get(), 740, 436);
+    fitOverlay(deepEditor_.get(), 820, 420);
 
     if (resizableCorner != nullptr)
         resizableCorner->setBounds(b.getWidth() - 14, b.getHeight() - 14, 14, 14);
@@ -2346,27 +2590,33 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
         cb.onImportFiles = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>(
                 "Import AN1x .an1 / .syx / Patch Pack", juce::File(), "*.an1;*.syx;*.an1xpatch;*.zip");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                       | juce::FileBrowserComponent::canSelectMultipleItems,
-                [this](const juce::FileChooser& fc) {
-                    for (const auto& f : fc.getResults()) processor_.importPatchFile(f);
-                    if (patchBrowser_) patchBrowser_->reload();
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
+                    for (const auto& f : fc.getResults()) safe->processor_.importPatchFile(f);
+                    if (safe->patchBrowser_) safe->patchBrowser_->reload();
                 });
         };
         cb.onExportSyx = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export AN1x Voice Bulk Dump (.syx)", juce::File(), "*.syx");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto dest = fc.getResult();
-                    if (dest != juce::File()) processor_.exportCurrentVoiceSysex(dest);
+                    if (dest != juce::File()) safe->processor_.exportCurrentVoiceSysex(dest);
                 });
         };
         cb.onExportZip = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export AN1x Patch Pack (.zip)", juce::File(), "*.zip");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto dest = fc.getResult();
-                    if (dest != juce::File()) processor_.exportPatchPackZip(dest);
+                    if (dest != juce::File()) safe->processor_.exportPatchPackZip(dest);
                 });
         };
         cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
@@ -2410,26 +2660,32 @@ void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
         auto hwInfo = processor_.buildHardwareRomInfo();
         hwInfo.onBrowseRom = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>("Select AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f.existsAsFile()) processor_.loadRomFromFile(f, true);
+                    if (f.existsAsFile()) safe->processor_.loadRomFromFile(f, true);
                 });
         };
         hwInfo.onBackupNvram = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>("Backup AN1x SRAM (.bin)", juce::File(), "*.bin");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f != juce::File()) processor_.exportSramBackup(f);
+                    if (f != juce::File()) safe->processor_.exportSramBackup(f);
                 });
         };
         hwInfo.onRestoreNvram = [this]() {
             fileChooser_ = std::make_unique<juce::FileChooser>("Restore AN1x SRAM (.bin)", juce::File(), "*.bin");
+            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f.existsAsFile()) processor_.importSramBackup(f);
+                    if (f.existsAsFile()) safe->processor_.importSramBackup(f);
                 });
         };
 
@@ -2464,6 +2720,19 @@ void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
 
 bool OpenAN1xEditor::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::escapeKey) {
+        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
+            setBrowserOverlayVisible(false);
+            return true;
+        }
+        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) {
+            setSettingsOverlayVisible(false);
+            return true;
+        }
+        if (deepEditor_ != nullptr && deepEditor_->isVisible()) {
+            toggleDeepEditorOverlay();
+            return true;
+        }
+        panel_.releaseLatchedSwitches();
         processor_.sendAllNotesOff();
         return true;
     }
