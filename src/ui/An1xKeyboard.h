@@ -24,6 +24,7 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
+    void releaseMouseNote();
 
 private:
     juce::MidiKeyboardState& state_;

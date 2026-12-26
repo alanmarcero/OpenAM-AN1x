@@ -23,6 +23,7 @@ namespace an1xui {
 class MenuClickGuardSlider final : public juce::Slider {
 public:
     std::function<void()> onPushSwitch;
+    std::function<void()> onDoubleClickReset;
 
     void mouseDown(const juce::MouseEvent& e) override {
         menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
@@ -43,6 +44,10 @@ public:
         juce::Slider::mouseDrag(e);
     }
     void mouseUp(const juce::MouseEvent& e) override {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) {
+            menuClick_ = false;
+            return;
+        }
         if (std::exchange(menuClick_, false))
             return;
         if (std::exchange(pushClick_, false)) {
@@ -58,10 +63,13 @@ public:
             onPushSwitch();
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if (!e.mods.isPopupMenu() && !e.mods.isAltDown() && !e.mods.isMiddleButtonDown()
-            && !e.mods.isCommandDown() && !e.mods.isShiftDown()) {
-            juce::Slider::mouseDoubleClick(e);
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()
+            || e.mods.isCommandDown() || e.mods.isShiftDown()) {
+            return;
         }
+        if (onDoubleClickReset)
+            onDoubleClickReset();
+        juce::Slider::mouseDoubleClick(e);
     }
 
 private:
@@ -106,6 +114,7 @@ public:
     static juce::String knobMatrixParamTitle(int groupLedIdx, int knobIdx);
     static juce::String formatKnobMatrixValue(int groupLedIdx, int knobIdx, double norm0to1);
     void releaseLatchedSwitches();
+    void releasePerformanceControls();
     juce::PopupMenu::Options makePatchBrowserOptions(juce::Component* target,
                                                      juce::Rectangle<int> localAnchor = {}) const;
     void openPatchBrowser(juce::Component* target, juce::Rectangle<int> localAnchor = {});
@@ -300,6 +309,7 @@ private:
 
     void timerCallback() override;
     void applyUiPreferences(const suite::ExtendedSettings& s);
+    void stopAuditionChord();
     void togglePatchBrowserOverlay();
     void toggleExtendedSettingsOverlay();
 

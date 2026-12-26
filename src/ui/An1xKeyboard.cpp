@@ -245,6 +245,8 @@ void An1xKeyboard::paint(juce::Graphics& g) {
 }
 
 void An1xKeyboard::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     const int n = hitTestNote(e.position);
     if (n < 0) return;
     mouseDownNote_ = n;
@@ -253,6 +255,8 @@ void An1xKeyboard::mouseDown(const juce::MouseEvent& e) {
 }
 
 void An1xKeyboard::mouseDrag(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     const int n = hitTestNote(e.position);
     if (n == mouseDownNote_) return;
     if (mouseDownNote_ >= 0) state_.noteOff(1, mouseDownNote_, 0.0f);
@@ -263,7 +267,13 @@ void An1xKeyboard::mouseDrag(const juce::MouseEvent& e) {
     repaint();
 }
 
-void An1xKeyboard::mouseUp(const juce::MouseEvent&) {
+void An1xKeyboard::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
+    releaseMouseNote();
+}
+
+void An1xKeyboard::releaseMouseNote() {
     if (mouseDownNote_ < 0) return;
     state_.noteOff(1, mouseDownNote_, 0.0f);
     mouseDownNote_ = -1;

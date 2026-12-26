@@ -702,9 +702,11 @@ private:
             juce::File reveal = b.folderPath;
             if (reveal == juce::File() && !b.patches.empty())
                 reveal = b.patches.front().sourceFile;
+            const juce::String countStr(static_cast<int>(b.patches.size()));
+            const juce::String countSuffix = b.name.contains("(" + countStr) ? juce::String{} : (" (" + countStr + ")");
             bankRows_.push_back({
                 BankNavRow::Kind::Bank,
-                tag + b.name + " (" + juce::String(static_cast<int>(b.patches.size())) + ")" + ccSuffix,
+                tag + b.name + countSuffix + ccSuffix,
                 b.id,
                 static_cast<int>(i),
                 reveal

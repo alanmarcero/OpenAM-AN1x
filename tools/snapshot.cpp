@@ -1133,6 +1133,87 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         ed.setSize(OpenAN1xEditor::kWidth, OpenAN1xEditor::kHeight);
         check(escClosedBrowser && escClosedSettings && settingsFitsMin && overlayMenuPresses == 0,
               "Overlays fit at 65% zoom, close on Esc, and ignore right-click/Alt-click on all buttons");
+
+        // Wave 2: All parameters round-trip getText <-> getValueForText & bare "0", CC override clears at default,
+        // Setup reopen refreshes live settings, and An1xKeyboard ignores right/Alt down and secondary right mouseUp.
+        bool allParamRtOk = true;
+        for (auto* baseParam : proc.getParameters()) {
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+            if (rp == nullptr) continue;
+            for (const float step : { 0.0f, 0.5f, 1.0f }) {
+                const auto txt = rp->getText(step, 64).trim();
+                const float parsed = rp->getValueForText(txt);
+                if (!std::isfinite(parsed) || rp->getText(std::clamp(parsed, 0.0f, 1.0f), 64).trim() != txt) {
+                    std::printf("    PARAM RT FAIL %s: step=%.2f txt='%s' parsed=%.4f\n",
+                                rp->paramID.toRawUTF8(), step, txt.toRawUTF8(), parsed);
+                    allParamRtOk = false;
+                }
+            }
+            if (!std::isfinite(rp->getValueForText("0")))
+                allParamRtOk = false;
+        }
+        check(allParamRtOk, "All AN1x parameters round-trip getText <-> getValueForText and bare '0'");
+
+        proc.midiCc().resetParamToDefault("master_volume");
+        proc.midiCc().assignCc("master_volume", 7);
+        proc.midiCc().applyCc(7, 0);
+        const bool ccOverrode = proc.midiCc().valueFor("master_volume") < 0.05f;
+        proc.midiCc().resetParamToDefault("master_volume");
+        const bool ccCleared = std::fabs(proc.midiCc().valueFor("master_volume") - 1.0f) < 0.02f;
+        proc.midiCc().assignCc("master_volume", -1);
+        check(ccOverrode && ccCleared, "resetParamToDefault clears CC override even when host value is already at default");
+
+        // Reopening ExtendedSettingsDialog reflects updated live settings / CC mappings.
+        proc.midiCc().assignCc("knob_1", 74);
+        ed.setSettingsOverlayVisible(true);
+        bool sawCc74 = false;
+        for (auto* ch : ed.getChildren()) {
+            if (auto* sd = dynamic_cast<suite::ExtendedSettingsDialog*>(ch); sd != nullptr && sd->isVisible()) {
+                std::function<void(juce::Component&)> scanLabels = [&](juce::Component& root) {
+                    if (auto* l = dynamic_cast<juce::Label*>(&root); l != nullptr && l->getText().contains("CC74"))
+                        sawCc74 = true;
+                    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+                        for (int i = 0; i < tabs->getNumTabs(); ++i)
+                            if (auto* page = tabs->getTabContentComponent(i)) scanLabels(*page);
+                    }
+                    for (auto* sub : root.getChildren()) scanLabels(*sub);
+                };
+                scanLabels(*sd);
+            }
+        }
+        ed.setSettingsOverlayVisible(false);
+        proc.midiCc().assignCc("knob_1", -1);
+        check(sawCc74, "Reopening Setup refreshes live CC mapping summary from processor");
+
+        an1xui::An1xKeyboard* kb = nullptr;
+        for (auto* ch : ed.panel().getChildren())
+            if (auto* k = dynamic_cast<an1xui::An1xKeyboard*>(ch)) kb = k;
+        bool kbGuardOk = kb != nullptr;
+        if (kb != nullptr) {
+            proc.keyboardState.allNotesOff(1);
+            const auto pt = kb->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            auto mk = [&](juce::Point<float> p, int m) {
+                return juce::MouseEvent(src, p, juce::ModifierKeys(m), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, kb, kb, now, p, now, 1, false);
+            };
+            kb->mouseDown(mk(pt, juce::ModifierKeys::rightButtonModifier));
+            kb->mouseDown(mk(pt, juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+            for (int n = 36; n <= 96; ++n)
+                if (proc.keyboardState.isNoteOn(1, n)) kbGuardOk = false;
+            kb->mouseDown(mk(pt, juce::ModifierKeys::leftButtonModifier));
+            int heldNote = -1;
+            for (int n = 36; n <= 96; ++n)
+                if (proc.keyboardState.isNoteOn(1, n)) heldNote = n;
+            kb->mouseUp(mk(pt, juce::ModifierKeys::rightButtonModifier));
+            if (heldNote < 0 || !proc.keyboardState.isNoteOn(1, heldNote))
+                kbGuardOk = false;
+            kb->mouseDrag(mk({ -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+            if (heldNote >= 0 && proc.keyboardState.isNoteOn(1, heldNote))
+                kbGuardOk = false;
+            kb->mouseUp(mk({ -20.0f, -20.0f }, juce::ModifierKeys::leftButtonModifier));
+        }
+        check(kbGuardOk, "An1xKeyboard ignores right/Alt down, ignores secondary right mouseUp, and releases off-keybed drag");
     }
 }
 
@@ -1416,6 +1497,8 @@ int main(int argc, char** argv) {
 
     juce::String outPath = "docs/screenshots/preview.png";
     float scale = 2.0f;
+    float uiZoom = 1.0f;
+    int overlayKind = 0; // 1=browser, 2=settings, 3=deep
     bool demoMode = false;
     bool noRomPreview = false;
     bool verifyUiOnly = false;
@@ -1433,6 +1516,14 @@ int main(int argc, char** argv) {
         }
         if (std::strcmp(argv[i], "--norom") == 0) {
             noRomPreview = true;
+            continue;
+        }
+        if (std::strcmp(argv[i], "--ui-zoom") == 0 && i + 1 < argc) {
+            uiZoom = std::clamp(float(std::atof(argv[++i])), 0.65f, 1.50f);
+            continue;
+        }
+        if (std::strcmp(argv[i], "--overlay") == 0 && i + 1 < argc) {
+            overlayKind = std::atoi(argv[++i]);
             continue;
         }
         if (positional == 0) {
@@ -1522,14 +1613,19 @@ int main(int argc, char** argv) {
     if (!demoMode || hasLiveRom) {
         ed->syncFromProcessor();
     }
+    ed->setSize(int(std::lround(float(OpenAN1xEditor::kWidth) * uiZoom)),
+                int(std::lround(float(OpenAN1xEditor::kHeight) * uiZoom)));
+    if (overlayKind == 1) ed->setBrowserOverlayVisible(true);
+    if (overlayKind == 2) ed->setSettingsOverlayVisible(true);
+    if (overlayKind == 3) ed->toggleDeepEditorOverlay();
 
-    const int imgW = int(std::lround(float(OpenAN1xEditor::kWidth) * scale));
-    const int imgH = int(std::lround(float(OpenAN1xEditor::kHeight) * scale));
+    const int imgW = int(std::lround(float(ed->getWidth()) * scale));
+    const int imgH = int(std::lround(float(ed->getHeight()) * scale));
     juce::Image img(juce::Image::ARGB, imgW, imgH, true);
     {
         juce::Graphics g(img);
         g.addTransform(juce::AffineTransform::scale(scale));
-        ed->paintEntireComponent(g, false);
+        ed->paintEntireComponent(g, true);
     }
 
     juce::File outFile(juce::File::getCurrentWorkingDirectory().getChildFile(outPath));

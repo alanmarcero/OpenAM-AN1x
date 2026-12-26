@@ -195,6 +195,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     masterSlider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     masterSlider_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     masterSlider_.setDoubleClickReturnValue(true, 1.0);
+    masterSlider_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("master_volume"); };
     masterSlider_.getProperties().set("drawTicks", true);
     masterSlider_.setTooltip("Master Output Volume");
     masterSlider_.addMouseListener(&knobHoverListener_, false);
@@ -235,6 +236,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         k.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         k.setDoubleClickReturnValue(true, 0.5);
+        k.onDoubleClickReset = [this, i] { processor_.midiCc().clearOverride("knob_" + juce::String(i + 1)); };
         k.setTooltip("AN1x Control Knob " + juce::String(i + 1)
                      + " (10-bit ADC; Shift-click or Cmd/Ctrl-click previews parameter on LCD)");
         k.addMouseListener(&knobHoverListener_, false);
@@ -354,17 +356,18 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     unisonModelBtn_->onRightClick = [this] { openUnisonModelMenu(); };
     addAndMakeVisible(*unisonModelBtn_);
 
-    auto initUnisonRotary = [this](juce::Slider& s, double defVal, const char* tip) {
+    auto initUnisonRotary = [this](MenuClickGuardSlider& s, double defVal, const char* paramId, const char* tip) {
         s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
         s.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         s.setDoubleClickReturnValue(true, defVal);
+        s.onDoubleClickReset = [this, paramId] { processor_.midiCc().clearOverride(paramId); };
         s.setTooltip(tip);
         s.addMouseListener(&knobHoverListener_, false);
         addAndMakeVisible(s);
     };
-    initUnisonRotary(unisonVoicesSlider_, 4.0, "Analog Unison Voices (2..12 stacked stereo cards)");
-    initUnisonRotary(unisonDetuneSlider_, 14.0, "Analog Unison Detune (0..50 cents)");
-    initUnisonRotary(unisonSpreadSlider_, 75.0, "Analog Unison Stereo Spread (0..100%)");
+    initUnisonRotary(unisonVoicesSlider_, 4.0, "openam_unison_voices", "Analog Unison Voices (2..12 stacked stereo cards)");
+    initUnisonRotary(unisonDetuneSlider_, 14.0, "openam_unison_detune", "Analog Unison Detune (0..50 cents)");
+    initUnisonRotary(unisonSpreadSlider_, 75.0, "openam_unison_spread", "Analog Unison Stereo Spread (0..100%)");
     unisonVoicesAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.apvts, "openam_unison_voices", unisonVoicesSlider_);
     unisonDetuneAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -391,6 +394,7 @@ An1xPanel::An1xPanel(OpenAN1xProcessor& proc)
     modWheel_.onChange   = [this](float v) { processor_.setModWheel(v); };
     ribbon_.onTouch      = [this](float x, float z, bool t) { processor_.setRibbonController(x, z, t); };
     modWheel_.onRightClick = [this] { processor_.midiCc().showMenu("mod_wheel", modWheel_); };
+    modWheel_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("mod_wheel"); };
     ribbon_.onRightClick   = [this] { processor_.midiCc().showMenu({ "ribbon_x", "ribbon_z" }, ribbon_); };
     addAndMakeVisible(ribbon_);
     addAndMakeVisible(pitchWheel_);
@@ -443,6 +447,13 @@ void An1xPanel::releaseLatchedSwitches() {
         if (btn != nullptr && btn->isLatched())
             btn->setLatched(false, true);
     }
+}
+
+void An1xPanel::releasePerformanceControls() {
+    keyboard_.releaseMouseNote();
+    pitchWheel_.releaseDrag();
+    ribbon_.releaseTouch();
+    releaseLatchedSwitches();
 }
 
 void An1xPanel::bindHardwareSwitch(std::unique_ptr<An1xButton>& btn, SwitchId sw) {
@@ -2346,7 +2357,11 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
     tb.onRedo = [this]() { processor_.performRedo(); };
     tb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); };
     tb.onCopyAb = [this]() { processor_.copyActiveAbSlot(); };
-    tb.onPanic = [this]() { processor_.sendAllNotesOff(); };
+    tb.onPanic = [this]() {
+        stopAuditionChord();
+        panel_.releasePerformanceControls();
+        processor_.sendAllNotesOff();
+    };
     tb.onMasterVolumeChanged = [this](float db) {
         auto s = processor_.getExtendedSettings();
         s.rt.masterVolumeDb = db;
@@ -2408,11 +2423,17 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
 
 OpenAN1xEditor::~OpenAN1xEditor() {
     juce::PopupMenu::dismissAllActiveMenus();
-    if (auditionActive_) {
-        auditionActive_ = false;
-        processor_.triggerAuditionChord(false);
-    }
+    stopAuditionChord();
+    panel_.releasePerformanceControls();
     stopTimer();
+}
+
+void OpenAN1xEditor::stopAuditionChord() {
+    ++auditionGen_;
+    if (!auditionActive_)
+        return;
+    auditionActive_ = false;
+    processor_.triggerAuditionChord(false);
 }
 
 void OpenAN1xEditor::applyUiPreferences(const suite::ExtendedSettings& s) {
@@ -2539,6 +2560,7 @@ void OpenAN1xEditor::setSettingsOverlayVisible(bool show) {
 }
 
 void OpenAN1xEditor::toggleDeepEditorOverlay() {
+    stopAuditionChord();
     if (patchBrowser_) patchBrowser_->setVisible(false);
     if (settingsDialog_) settingsDialog_->setVisible(false);
     if (deepEditor_ == nullptr) {
@@ -2549,6 +2571,8 @@ void OpenAN1xEditor::toggleDeepEditorOverlay() {
         addChildComponent(*deepEditor_);
     }
     const bool show = !deepEditor_->isVisible();
+    if (show)
+        panel_.releasePerformanceControls();
     deepEditor_->setVisible(show);
     if (suiteToolbar_) suiteToolbar_->setPostFxActive(show);
     if (show) deepEditor_->toFront(true);
@@ -2577,6 +2601,7 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
                 safe->processor_.triggerAuditionChord(false);
             });
         };
+        cb.onStopAudition = [this]() { stopAuditionChord(); };
         cb.onSavePatch = [this](const juce::String& name, const juce::String& bankId) {
             processor_.saveCurrentPatchToUserBank(name, bankId);
             if (patchBrowser_) patchBrowser_->reload();
@@ -2624,7 +2649,7 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
         cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
         cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
         cb.onRescan = [this]() { processor_.rebuildPatchManagerBanks(); };
-        cb.onClose = [this]() { resized(); };
+        cb.onClose = [this]() { stopAuditionChord(); resized(); };
 
         patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));
         patchBrowser_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
@@ -2632,110 +2657,128 @@ void OpenAN1xEditor::togglePatchBrowserOverlay() {
     }
     const bool show = !patchBrowser_->isVisible();
     if (show) {
+        panel_.releasePerformanceControls();
         processor_.rebuildPatchManagerBanks();
         patchBrowser_->reload();
     }
+    if (!show)
+        stopAuditionChord();
     patchBrowser_->setVisible(show);
     if (show) patchBrowser_->toFront(true);
     resized();
 }
 
 void OpenAN1xEditor::toggleExtendedSettingsOverlay() {
+    stopAuditionChord();
     if (patchBrowser_) patchBrowser_->setVisible(false);
     if (deepEditor_) {
         deepEditor_->setVisible(false);
         if (suiteToolbar_) suiteToolbar_->setPostFxActive(false);
     }
-    if (settingsDialog_ == nullptr) {
-        suite::ExtendedSettingsDialog::Callbacks cb;
-        cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
-            processor_.applyExtendedSettings(s);
-            applyUiPreferences(s);
-        };
-        cb.onSaveCcProfile = [this](const juce::File& f) { processor_.midiCc().saveProfile(f); };
-        cb.onLoadCcProfile = [this](const juce::File& f) { processor_.midiCc().loadProfile(f); };
-        cb.onSaveDefaults = [this]() { processor_.getExtendedSettings().saveDefaults("OpenAM-AN1x"); };
-        cb.onClose = [this]() { resized(); };
-
-        auto hwInfo = processor_.buildHardwareRomInfo();
-        hwInfo.onBrowseRom = [this]() {
-            fileChooser_ = std::make_unique<juce::FileChooser>("Select AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
-            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
-            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [safe](const juce::FileChooser& fc) {
-                    if (safe == nullptr) return;
-                    const auto f = fc.getResult();
-                    if (f.existsAsFile()) safe->processor_.loadRomFromFile(f, true);
-                });
-        };
-        hwInfo.onBackupNvram = [this]() {
-            fileChooser_ = std::make_unique<juce::FileChooser>("Backup AN1x SRAM (.bin)", juce::File(), "*.bin");
-            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
-            fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [safe](const juce::FileChooser& fc) {
-                    if (safe == nullptr) return;
-                    const auto f = fc.getResult();
-                    if (f != juce::File()) safe->processor_.exportSramBackup(f);
-                });
-        };
-        hwInfo.onRestoreNvram = [this]() {
-            fileChooser_ = std::make_unique<juce::FileChooser>("Restore AN1x SRAM (.bin)", juce::File(), "*.bin");
-            juce::Component::SafePointer<OpenAN1xEditor> safe(this);
-            fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [safe](const juce::FileChooser& fc) {
-                    if (safe == nullptr) return;
-                    const auto f = fc.getResult();
-                    if (f.existsAsFile()) safe->processor_.importSramBackup(f);
-                });
-        };
-
-        suite::ExtendedSettingsCapabilities caps;
-        caps.showQuality = false;
-        caps.showSafetyBuffer = false;
-        caps.showTurboMidi = false;
-        caps.showMulticore = false;
-        caps.showOpenGl = false;
-        caps.showPitchBendOverride = false;
-        caps.showMpe = false;
-        caps.showMacros = false;
-        caps.showTuningControls = false;
-        caps.showVoiceControls = false;
-        caps.showVintageDrift = false;
-        caps.showVoiceSpread = false;
-        caps.showAuthenticDac = false;
-        caps.showTooltips = false;
-        caps.showKeyboardToggle = false;
-        caps.showPostFxTab = false;
-        settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
-            processor_.getExtendedSettings(), &processor_.midiCc(), &processor_.mtsClient(),
-            hwInfo, std::move(cb), "OpenAM-AN1x", std::move(caps));
-        settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
-        addChildComponent(*settingsDialog_);
+    const bool show = settingsDialog_ == nullptr || !settingsDialog_->isVisible();
+    if (!show) {
+        settingsDialog_->setVisible(false);
+        resized();
+        return;
     }
-    const bool show = !settingsDialog_->isVisible();
-    settingsDialog_->setVisible(show);
-    if (show) settingsDialog_->toFront(true);
+    panel_.releasePerformanceControls();
+    suite::ExtendedSettingsDialog::Callbacks cb;
+    cb.onSettingsChanged = [this](const suite::ExtendedSettings& s) {
+        processor_.applyExtendedSettings(s);
+        applyUiPreferences(s);
+    };
+    cb.onSaveCcProfile = [this](const juce::File& f) { processor_.midiCc().saveProfile(f); };
+    cb.onLoadCcProfile = [this](const juce::File& f) { processor_.midiCc().loadProfile(f); };
+    cb.onSaveDefaults = [this]() { processor_.getExtendedSettings().saveDefaults("OpenAM-AN1x"); };
+    cb.onClose = [this]() { resized(); };
+
+    auto hwInfo = processor_.buildHardwareRomInfo();
+    hwInfo.onBrowseRom = [this]() {
+        fileChooser_ = std::make_unique<juce::FileChooser>("Select AN1x ROM (.bin / .zip)", juce::File(), "*.bin;*.zip;*.rom");
+        juce::Component::SafePointer<OpenAN1xEditor> safe(this);
+        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& fc) {
+                if (safe == nullptr) return;
+                const auto f = fc.getResult();
+                if (f.existsAsFile()) safe->processor_.loadRomFromFile(f, true);
+            });
+    };
+    hwInfo.onBackupNvram = [this]() {
+        fileChooser_ = std::make_unique<juce::FileChooser>("Backup AN1x SRAM (.bin)", juce::File(), "*.bin");
+        juce::Component::SafePointer<OpenAN1xEditor> safe(this);
+        fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& fc) {
+                if (safe == nullptr) return;
+                const auto f = fc.getResult();
+                if (f != juce::File()) safe->processor_.exportSramBackup(f);
+            });
+    };
+    hwInfo.onRestoreNvram = [this]() {
+        fileChooser_ = std::make_unique<juce::FileChooser>("Restore AN1x SRAM (.bin)", juce::File(), "*.bin");
+        juce::Component::SafePointer<OpenAN1xEditor> safe(this);
+        fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& fc) {
+                if (safe == nullptr) return;
+                const auto f = fc.getResult();
+                if (f.existsAsFile()) safe->processor_.importSramBackup(f);
+            });
+    };
+
+    suite::ExtendedSettingsCapabilities caps;
+    caps.showQuality = false;
+    caps.showSafetyBuffer = false;
+    caps.showTurboMidi = false;
+    caps.showMulticore = false;
+    caps.showOpenGl = false;
+    caps.showPitchBendOverride = false;
+    caps.showMpe = false;
+    caps.showMacros = false;
+    caps.showTuningControls = false;
+    caps.showVoiceControls = false;
+    caps.showVintageDrift = false;
+    caps.showVoiceSpread = false;
+    caps.showAuthenticDac = false;
+    caps.showTooltips = false;
+    caps.showKeyboardToggle = false;
+    caps.showPostFxTab = false;
+    settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
+        processor_.getExtendedSettings(), &processor_.midiCc(), &processor_.mtsClient(),
+        hwInfo, std::move(cb), "OpenAM-AN1x", std::move(caps));
+    settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(uiTheme_, juce::Colour(0xFF39C5BBu)));
+    addChildComponent(*settingsDialog_);
+    settingsDialog_->setVisible(true);
+    settingsDialog_->toFront(true);
     resized();
 }
 
 bool OpenAN1xEditor::keyPressed(const juce::KeyPress& key) {
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0)
+        return false;
+    const bool browserOpen = patchBrowser_ != nullptr && patchBrowser_->isVisible();
+    const bool settingsOpen = settingsDialog_ != nullptr && settingsDialog_->isVisible();
+    const bool deepOpen = deepEditor_ != nullptr && deepEditor_->isVisible();
+    const bool textInputActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
-        if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) {
+        if (browserOpen) {
             setBrowserOverlayVisible(false);
             return true;
         }
-        if (settingsDialog_ != nullptr && settingsDialog_->isVisible()) {
+        if (settingsOpen) {
             setSettingsOverlayVisible(false);
             return true;
         }
-        if (deepEditor_ != nullptr && deepEditor_->isVisible()) {
+        if (deepOpen) {
             toggleDeepEditorOverlay();
             return true;
         }
-        panel_.releaseLatchedSwitches();
+        stopAuditionChord();
+        panel_.releasePerformanceControls();
         processor_.sendAllNotesOff();
         return true;
     }
+    if (browserOpen || settingsOpen || deepOpen || textInputActive)
+        return false;
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) return processor_.performRedo();
         return processor_.performUndo();

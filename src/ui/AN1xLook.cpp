@@ -509,6 +509,8 @@ void An1xButton::mouseDown(const juce::MouseEvent& e) {
 }
 
 void An1xButton::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     const bool wasPressed = pressed_;
     pressed_ = false;
     repaint();
@@ -778,7 +780,13 @@ void WheelControl::mouseDrag(const juce::MouseEvent& e) {
     setValue(springReturn_ ? (dragStartVal_ + delta * 2.0f) : (dragStartVal_ + delta), true);
 }
 
-void WheelControl::mouseUp(const juce::MouseEvent&) {
+void WheelControl::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
+    releaseDrag();
+}
+
+void WheelControl::releaseDrag() {
     dragging_ = false;
     if (springReturn_) setValue(0.0f, true);
 }
@@ -786,7 +794,12 @@ void WheelControl::mouseUp(const juce::MouseEvent&) {
 void WheelControl::mouseDoubleClick(const juce::MouseEvent& e) {
     if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
         return;
+    if (onDoubleClickReset)
+        onDoubleClickReset();
+    const bool alreadyZero = std::fabs(value_) <= 1e-4f;
     setValue(0.0f, true);
+    if (alreadyZero && onChange)
+        onChange(0.0f);
 }
 
 void WheelControl::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) {
@@ -892,7 +905,13 @@ void RibbonControl::mouseDrag(const juce::MouseEvent& e) {
     if (touched_) updateFromMouse(e);
 }
 
-void RibbonControl::mouseUp(const juce::MouseEvent&) {
+void RibbonControl::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
+    releaseTouch();
+}
+
+void RibbonControl::releaseTouch() {
     if (!touched_) return;
     touched_ = false;
     zPos_ = 0.0f;

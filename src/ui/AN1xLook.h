@@ -171,14 +171,16 @@ public:
     float getValue() const { return value_; }
     void setScrollWheelEnabled(bool enabled) noexcept { scrollWheelEnabled_ = enabled; }
     bool isDragging() const noexcept { return dragging_; }
+    void releaseDrag();
 
     std::function<void(float)> onChange;
     std::function<void()> onRightClick;
+    std::function<void()> onDoubleClickReset;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
-    void mouseUp(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override;
 
@@ -200,6 +202,7 @@ public:
 
     void setState(float x0to1, float z0to1, bool touched);
     bool isTouched() const noexcept { return touched_; }
+    void releaseTouch();
 
     std::function<void(float x0to1, float z0to1, bool touched)> onTouch;
     std::function<void()> onRightClick;
@@ -207,7 +210,7 @@ public:
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
-    void mouseUp(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent& e) override;
 
 private:
     bool touched_ = false;
