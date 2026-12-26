@@ -1,5 +1,10 @@
 # OpenAM-AN1x changes
 
+## 1.2.8
+- Aligned all 64 knob-matrix card and hover readouts with firmware parameter ranges and enum names, and wired knob push-switches plus Shift-latch / right-click Scene and Demo switch combinations.
+- Suppressed duplicate `(128)` bank count suffixes in the Patch Browser, scaled overlays down to 65% zoom, and widened the `A>B` toolbar button.
+- Direct value entry parses formatted parameter text, async file choosers use `SafePointer`, and resetting to default clears active MIDI CC overrides.
+
 ## 1.2.7
 - VCO1 (including Sync Saw in algorithms 1 to 3) and VCO2 wrap clamp-0 phase copies and t-register ALU writes at 24-bit register width and gate CTL 0x008C hard-sync skips on overflow alone, removing the half-rate subharmonic an octave below the played note.
 - YSS236 M_LFO reads the active page channel directly and VOP3 register 0x25 bit 0x0400 couples each voice's key-pitch smoother into its pitch-bend channel, making LFO1 pitch, filter, amp and PWM depths, LFO2 PWM, per-voice filter key tracking and MIDI pitch bend work.
