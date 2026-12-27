@@ -178,16 +178,22 @@ void H83002::memWrite8(uint32_t addr, uint8_t val) {
 
 uint16_t H83002::memRead16(uint32_t addr) {
     addr &= 0x00FFFFFEu; // Word accesses aligned on H8/300H
-    if (addr < fastRomSize_) {
-        return uint16_t((uint16_t(fastRom_[addr]) << 8) | fastRom_[addr + 1]);
+    if (fastRomSize_ >= 2u && addr <= fastRomSize_ - 2u) {
+        uint16_t raw = 0;
+        std::memcpy(&raw, fastRom_ + addr, sizeof(raw));
+        return OPENAN1X_BSWAP16(raw);
     }
     const uint32_t ramOff = addr - fastRamBase_;
-    if (ramOff < fastRamSize_) {
-        return uint16_t((uint16_t(fastRam_[ramOff]) << 8) | fastRam_[ramOff + 1]);
+    if (fastRamSize_ >= 2u && ramOff <= fastRamSize_ - 2u) {
+        uint16_t raw = 0;
+        std::memcpy(&raw, fastRam_ + ramOff, sizeof(raw));
+        return OPENAN1X_BSWAP16(raw);
     }
-    if (addr >= 0xFFFD10u && addr <= 0xFFFF0Eu) {
-        uint32_t off = addr - 0xFFFD10u;
-        return uint16_t((uint16_t(internalRam_[off]) << 8) | internalRam_[off + 1]);
+    const uint32_t iramOff = addr - 0xFFFD10u;
+    if (iramOff <= 512u - 2u) {
+        uint16_t raw = 0;
+        std::memcpy(&raw, internalRam_.data() + iramOff, sizeof(raw));
+        return OPENAN1X_BSWAP16(raw);
     }
     if (addr >= 0xFFFF60u) {
         return sfrRead16(uint8_t(addr & 0xFFu));
@@ -200,15 +206,15 @@ uint16_t H83002::memRead16(uint32_t addr) {
 void H83002::memWrite16(uint32_t addr, uint16_t val) {
     addr &= 0x00FFFFFEu;
     const uint32_t ramOff = addr - fastRamBase_;
-    if (ramOff < fastRamSize_) {
-        fastRam_[ramOff]     = uint8_t(val >> 8);
-        fastRam_[ramOff + 1] = uint8_t(val & 0xFFu);
+    if (fastRamSize_ >= 2u && ramOff <= fastRamSize_ - 2u) {
+        const uint16_t be = OPENAN1X_BSWAP16(val);
+        std::memcpy(fastRam_ + ramOff, &be, sizeof(be));
         return;
     }
-    if (addr >= 0xFFFD10u && addr <= 0xFFFF0Eu) {
-        uint32_t off = addr - 0xFFFD10u;
-        internalRam_[off]     = uint8_t(val >> 8);
-        internalRam_[off + 1] = uint8_t(val & 0xFFu);
+    const uint32_t iramOff = addr - 0xFFFD10u;
+    if (iramOff <= 512u - 2u) {
+        const uint16_t be = OPENAN1X_BSWAP16(val);
+        std::memcpy(internalRam_.data() + iramOff, &be, sizeof(be));
         return;
     }
     if (addr >= 0xFFFF60u) {
@@ -220,12 +226,43 @@ void H83002::memWrite16(uint32_t addr, uint16_t val) {
 }
 
 uint32_t H83002::memRead32(uint32_t addr) {
-    uint32_t hi = memRead16(addr);
-    uint32_t lo = memRead16((addr + 2) & 0x00FFFFFFu);
+    const uint32_t a = addr & 0x00FFFFFEu;
+    if (fastRomSize_ >= 4u && a <= fastRomSize_ - 4u) {
+        uint32_t raw = 0;
+        std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+        return OPENAN1X_BSWAP32(raw);
+    }
+    const uint32_t ramOff = a - fastRamBase_;
+    if (fastRamSize_ >= 4u && ramOff <= fastRamSize_ - 4u) {
+        uint32_t raw = 0;
+        std::memcpy(&raw, fastRam_ + ramOff, sizeof(raw));
+        return OPENAN1X_BSWAP32(raw);
+    }
+    const uint32_t iramOff = a - 0xFFFD10u;
+    if (iramOff <= 512u - 4u) {
+        uint32_t raw = 0;
+        std::memcpy(&raw, internalRam_.data() + iramOff, sizeof(raw));
+        return OPENAN1X_BSWAP32(raw);
+    }
+    const uint32_t hi = memRead16(addr);
+    const uint32_t lo = memRead16((addr + 2) & 0x00FFFFFFu);
     return (hi << 16) | lo;
 }
 
 void H83002::memWrite32(uint32_t addr, uint32_t val) {
+    const uint32_t a = addr & 0x00FFFFFEu;
+    const uint32_t ramOff = a - fastRamBase_;
+    if (fastRamSize_ >= 4u && ramOff <= fastRamSize_ - 4u) {
+        const uint32_t be = OPENAN1X_BSWAP32(val);
+        std::memcpy(fastRam_ + ramOff, &be, sizeof(be));
+        return;
+    }
+    const uint32_t iramOff = a - 0xFFFD10u;
+    if (iramOff <= 512u - 4u) {
+        const uint32_t be = OPENAN1X_BSWAP32(val);
+        std::memcpy(internalRam_.data() + iramOff, &be, sizeof(be));
+        return;
+    }
     memWrite16(addr, uint16_t(val >> 16));
     memWrite16((addr + 2) & 0x00FFFFFFu, uint16_t(val & 0xFFFFu));
 }

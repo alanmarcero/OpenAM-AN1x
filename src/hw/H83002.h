@@ -3,7 +3,18 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#define OPENAN1X_BSWAP16(x) _byteswap_ushort(x)
+#define OPENAN1X_BSWAP32(x) _byteswap_ulong(x)
+#endif
+#if !defined(_MSC_VER) || defined(__clang__)
+#define OPENAN1X_BSWAP16(x) __builtin_bswap16(x)
+#define OPENAN1X_BSWAP32(x) __builtin_bswap32(x)
+#endif
 
 namespace openan1x {
 
@@ -235,13 +246,22 @@ private:
     uint16_t fetch16() {
         const uint32_t a = pc_ & 0x00FFFFFEu;
         pc_ = (pc_ + 2) & 0x00FFFFFFu;
-        if (a < fastRomSize_) {
-            return uint16_t((uint16_t(fastRom_[a]) << 8) | fastRom_[a + 1]);
+        if (fastRomSize_ >= 2u && a <= fastRomSize_ - 2u) {
+            uint16_t raw = 0;
+            std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+            return OPENAN1X_BSWAP16(raw);
         }
         return memRead16(a);
     }
     uint32_t fetch32() {
-        uint32_t v = memRead32(pc_);
+        const uint32_t a = pc_ & 0x00FFFFFEu;
+        if (fastRomSize_ >= 4u && a <= fastRomSize_ - 4u) {
+            pc_ = (pc_ + 4) & 0x00FFFFFFu;
+            uint32_t raw = 0;
+            std::memcpy(&raw, fastRom_ + a, sizeof(raw));
+            return OPENAN1X_BSWAP32(raw);
+        }
+        const uint32_t v = memRead32(pc_);
         pc_ = (pc_ + 4) & 0x00FFFFFFu;
         return v;
     }

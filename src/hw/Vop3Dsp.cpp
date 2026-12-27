@@ -12,6 +12,18 @@ namespace openan1x {
 
 using namespace vop3reg;
 
+namespace {
+const std::array<double, 256> kEgRateLut = [] {
+    std::array<double, 256> lut{};
+    int rateIdx = 0;
+    std::generate(lut.begin(), lut.end(), [&rateIdx] {
+        const double rate = static_cast<double>(rateIdx++);
+        return 1.0 - std::exp(-std::log(3.0) / (Vop3Dsp::FEG_SEG_S * Vop3Dsp::SR * std::exp2(rate / Vop3Dsp::FEG_RATE_OCT)));
+    });
+    return lut;
+}();
+} // namespace
+
 Vop3Dsp::Vop3Dsp() {
     reset(false);
 }
@@ -207,7 +219,7 @@ void Vop3Dsp::egWrite(int n, uint32_t reg, uint16_t v) {
     const double targetLevel = g.target;
     if (reg == EG_RATE) {
         g.rate = uint8_t(v);
-        g.k = 1.0 - std::exp(-std::log(3.0) / (FEG_SEG_S * SR * std::exp2(g.rate / FEG_RATE_OCT)));
+        g.k = kEgRateLut[g.rate];
         done_ &= uint16_t(~(1u << n)); // acknowledge segment completion
         if (!g.rate) {
             const double aimClamped = std::clamp(double(g.aim), -512.0, 511.0);

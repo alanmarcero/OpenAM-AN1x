@@ -3,13 +3,84 @@
 #include "PluginEditor.h"
 #include "AN1xPresets.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <numeric>
+#include <thread>
+
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#include <immintrin.h>
+#define OPENAM_CPU_PAUSE() _mm_pause()
+#endif
+#if (defined(__aarch64__) || defined(_M_ARM64)) && !defined(OPENAM_CPU_PAUSE)
+#define OPENAM_CPU_PAUSE() __asm__ __volatile__("yield")
+#endif
+#if !defined(OPENAM_CPU_PAUSE)
+#define OPENAM_CPU_PAUSE() std::atomic_signal_fence(std::memory_order_seq_cst)
+#endif
 
 namespace {
+
+// Refcounted worker pool for secondary hardware boards; threads join in ~OpenAN1xProcessor
+// rather than a static destructor so VST3 unload never blocks under the Windows loader lock.
+struct BoardRenderJob {
+    void (*fn)(void*) noexcept = nullptr;
+    void* ctx = nullptr;
+    std::atomic<int>* remaining = nullptr;
+};
+
+struct ExtraBoardJobCtx {
+    openan1x::AN1xBoard* board = nullptr;
+    float* dstL = nullptr;
+    float* dstR = nullptr;
+    int numSamples = 0;
+};
+
+void runExtraBoardJob(void* rawCtx) noexcept {
+    auto* ctx = static_cast<ExtraBoardJobCtx*>(rawCtx);
+    ctx->board->renderAudio(ctx->dstL, ctx->dstR, ctx->numSamples);
+}
+
+struct MultiBoardPool {
+    static constexpr size_t kQueueCap = 64;
+    std::atomic<uint32_t> queueLock{ 0 };
+    std::array<BoardRenderJob*, kQueueCap> queue{};
+    size_t head = 0;
+    size_t tail = 0;
+    std::atomic<int> queuedCount{ 0 };
+    std::atomic<int> sleepingWorkers{ 0 };
+    std::atomic<bool> stopping{ false };
+    std::mutex wakeMutex;
+    std::condition_variable wakeCv;
+    std::array<std::thread, 2> workers{};
+};
+
+std::mutex gPoolLifecycleMutex;
+int gPoolRefCount = 0;
+MultiBoardPool* gMultiBoardPool = nullptr;
+
+bool popAndRunBoardJob(MultiBoardPool& pool) noexcept {
+    if (pool.queuedCount.load(std::memory_order_acquire) <= 0)
+        return false;
+    while (pool.queueLock.exchange(1u, std::memory_order_acquire) != 0u)
+        OPENAM_CPU_PAUSE();
+    BoardRenderJob* job = nullptr;
+    if (pool.queuedCount.load(std::memory_order_relaxed) > 0) {
+        job = pool.queue[pool.head];
+        pool.head = (pool.head + 1u) % MultiBoardPool::kQueueCap;
+        pool.queuedCount.fetch_sub(1, std::memory_order_release);
+    }
+    pool.queueLock.store(0u, std::memory_order_release);
+    if (job == nullptr)
+        return false;
+    job->fn(job->ctx);
+    job->remaining->fetch_sub(1, std::memory_order_acq_rel);
+    return true;
+}
 
 static constexpr const char* kKnobIds[8] = {
     "knob_1", "knob_2", "knob_3", "knob_4", "knob_5", "knob_6", "knob_7", "knob_8"
@@ -245,6 +316,46 @@ OpenAN1xProcessor::OpenAN1xProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "PARAMS", createParameterLayout()) {
     (void)suite::StandaloneAudioBridge::instance();
+    {
+        std::lock_guard<std::mutex> poolLock(gPoolLifecycleMutex);
+        if (gPoolRefCount == 0) {
+            gMultiBoardPool = new MultiBoardPool();
+            MultiBoardPool* pool = gMultiBoardPool;
+            size_t wIdx = 0;
+            while (wIdx < pool->workers.size()) {
+                pool->workers[wIdx] = std::thread([pool] {
+                    juce::ScopedNoDenormals workerNoDenormals;
+                    while (!pool->stopping.load(std::memory_order_acquire)) {
+                        if (popAndRunBoardJob(*pool))
+                            continue;
+                        int spin = 0;
+                        bool ranSpinJob = false;
+                        while (spin < 512 && !pool->stopping.load(std::memory_order_relaxed)) {
+                            if (popAndRunBoardJob(*pool)) {
+                                ranSpinJob = true;
+                                break;
+                            }
+                            OPENAM_CPU_PAUSE();
+                            ++spin;
+                        }
+                        if (ranSpinJob || pool->stopping.load(std::memory_order_acquire))
+                            continue;
+                        std::unique_lock<std::mutex> lk(pool->wakeMutex);
+                        pool->sleepingWorkers.fetch_add(1, std::memory_order_seq_cst);
+                        pool->wakeCv.wait(lk, [pool] {
+                            return pool->stopping.load(std::memory_order_acquire)
+                                || pool->queuedCount.load(std::memory_order_acquire) > 0;
+                        });
+                        pool->sleepingWorkers.fetch_sub(1, std::memory_order_seq_cst);
+                        lk.unlock();
+                        while (popAndRunBoardJob(*pool)) {}
+                    }
+                });
+                ++wIdx;
+            }
+        }
+        ++gPoolRefCount;
+    }
     masterRawPtr_ = apvts.getRawParameterValue("master_volume");
     fxRawPtr_ = apvts.getRawParameterValue("fx_enabled");
     ccMasterGain_ = midiCc_.findEntry("master_volume");
@@ -292,6 +403,27 @@ OpenAN1xProcessor::OpenAN1xProcessor()
 OpenAN1xProcessor::~OpenAN1xProcessor() {
     stopTimer();
     lastSession_.shutdown();
+    MultiBoardPool* retiring = nullptr;
+    {
+        std::lock_guard<std::mutex> poolLock(gPoolLifecycleMutex);
+        --gPoolRefCount;
+        if (gPoolRefCount == 0 && gMultiBoardPool != nullptr) {
+            retiring = gMultiBoardPool;
+            gMultiBoardPool = nullptr;
+            retiring->stopping.store(true, std::memory_order_release);
+        }
+    }
+    if (retiring != nullptr) {
+        {
+            std::lock_guard<std::mutex> lk(retiring->wakeMutex);
+        }
+        retiring->wakeCv.notify_all();
+        std::for_each(retiring->workers.begin(), retiring->workers.end(), [](std::thread& t) {
+            if (t.joinable())
+                t.join();
+        });
+        delete retiring;
+    }
 }
 
 void OpenAN1xProcessor::timerCallback() {
@@ -349,8 +481,8 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
             if (b) b->setHostSampleRate(sampleRate_);
         });
         const size_t expBufLen = static_cast<size_t>(std::max(4096, samplesPerBlock));
-        expBufL_.assign(expBufLen, 0.0f);
-        expBufR_.assign(expBufLen, 0.0f);
+        std::for_each(expBufL_.begin(), expBufL_.end(), [expBufLen](auto& buf) { buf.assign(expBufLen, 0.0f); });
+        std::for_each(expBufR_.begin(), expBufR_.end(), [expBufLen](auto& buf) { buf.assign(expBufLen, 0.0f); });
         analogUnison_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
@@ -707,6 +839,16 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     float* outR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : outL;
 
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    int spinTry = 0;
+    while (!lock.owns_lock() && spinTry < 8) {
+        int pauseStep = 0;
+        while (pauseStep < 64) {
+            OPENAM_CPU_PAUSE();
+            ++pauseStep;
+        }
+        (void)lock.try_lock();
+        ++spinTry;
+    }
     if (!lock.owns_lock()) {
         // Another thread holds the board lock. Keep this MIDI for the next block so no note-off is lost.
         for (const auto metadata : midiMessages)
@@ -787,39 +929,115 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     emitMidiClockIfNeededLocked(numSamples, hostBpm, hostPlaying);
 
     std::array<bool, kExtraBoards> extraStepped{};
-    const int scratchCap = static_cast<int>(expBufL_.size());
+    const int scratchCap = static_cast<int>(expBufL_[0].size());
 
     auto renderChunk = [&](int offset, int count) {
         int remaining = count;
         int pos = offset;
         while (remaining > 0) {
             const int slice = (scratchCap > 0) ? std::min(remaining, scratchCap) : remaining;
-            board_.renderAudio(outL + pos, outR + pos, slice);
-
+            std::array<bool, kExtraBoards> shouldStep{};
+            std::array<int, kExtraBoards> heldCounts{};
+            int activeExtraCount = 0;
             if (scratchCap > 0) {
+                size_t checkIdx = 0;
+                while (checkIdx < kExtraBoards) {
+                    auto& b = extraBoards_[checkIdx];
+                    if (b && b->isRomLoaded()) {
+                        const int held = voiceRouter_.boardActiveNotes(static_cast<int>(checkIdx + 1));
+                        heldCounts[checkIdx] = held;
+                        shouldStep[checkIdx] = held > 0
+                                            || b->hasPendingMidiRx()
+                                            || extraState_[checkIdx].syncSamples > 0
+                                            || extraState_[checkIdx].tailSamples > 0;
+                        if (shouldStep[checkIdx])
+                            ++activeExtraCount;
+                    }
+                    ++checkIdx;
+                }
+            }
+
+            if (activeExtraCount > 0 && gMultiBoardPool != nullptr) {
+                MultiBoardPool& pool = *gMultiBoardPool;
+                std::atomic<int> pendingJobs{ activeExtraCount };
+                std::array<ExtraBoardJobCtx, kExtraBoards> jobCtxs{};
+                std::array<BoardRenderJob, kExtraBoards> jobs{};
+                int pushed = 0;
+                while (pool.queueLock.exchange(1u, std::memory_order_acquire) != 0u)
+                    OPENAM_CPU_PAUSE();
+                size_t qIdx = 0;
+                while (qIdx < kExtraBoards) {
+                    if (shouldStep[qIdx]) {
+                        jobCtxs[qIdx] = { extraBoards_[qIdx].get(), expBufL_[qIdx].data(), expBufR_[qIdx].data(), slice };
+                        jobs[qIdx] = { &runExtraBoardJob, &jobCtxs[qIdx], &pendingJobs };
+                        if (static_cast<size_t>(pool.queuedCount.load(std::memory_order_relaxed)) < MultiBoardPool::kQueueCap) {
+                            pool.queue[pool.tail] = &jobs[qIdx];
+                            pool.tail = (pool.tail + 1u) % MultiBoardPool::kQueueCap;
+                            ++pushed;
+                        }
+                    }
+                    ++qIdx;
+                }
+                if (pushed > 0)
+                    pool.queuedCount.fetch_add(pushed, std::memory_order_seq_cst);
+                pool.queueLock.store(0u, std::memory_order_release);
+                if (pushed < activeExtraCount)
+                    pendingJobs.fetch_sub(activeExtraCount - pushed, std::memory_order_acq_rel);
+                if (pushed > 0 && pool.sleepingWorkers.load(std::memory_order_seq_cst) > 0) {
+                    {
+                        std::lock_guard<std::mutex> lk(pool.wakeMutex);
+                    }
+                    pool.wakeCv.notify_all();
+                }
+
+                board_.renderAudio(outL + pos, outR + pos, slice);
+
+                while (pendingJobs.load(std::memory_order_acquire) > 0) {
+                    if (!popAndRunBoardJob(pool))
+                        OPENAM_CPU_PAUSE();
+                }
+                if (pushed < activeExtraCount) {
+                    size_t fbIdx = 0;
+                    int skipped = 0;
+                    while (fbIdx < kExtraBoards) {
+                        if (shouldStep[fbIdx]) {
+                            ++skipped;
+                            if (skipped > pushed)
+                                extraBoards_[fbIdx]->renderAudio(expBufL_[fbIdx].data(), expBufR_[fbIdx].data(), slice);
+                        }
+                        ++fbIdx;
+                    }
+                }
+            }
+            if (activeExtraCount == 0 || gMultiBoardPool == nullptr) {
+                board_.renderAudio(outL + pos, outR + pos, slice);
+                if (activeExtraCount > 0) {
+                    size_t serIdx = 0;
+                    while (serIdx < kExtraBoards) {
+                        if (shouldStep[serIdx])
+                            extraBoards_[serIdx]->renderAudio(expBufL_[serIdx].data(), expBufR_[serIdx].data(), slice);
+                        ++serIdx;
+                    }
+                }
+            }
+
+            if (activeExtraCount > 0) {
                 size_t eIdx = 0;
                 std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
                     const size_t idx = eIdx++;
-                    if (!b || !b->isRomLoaded()) return;
-                    const int heldOnBoard = voiceRouter_.boardActiveNotes(static_cast<int>(idx + 1));
-                    const bool shouldStep = heldOnBoard > 0
-                                            || b->hasPendingMidiRx()
-                                            || extraState_[idx].syncSamples > 0
-                                            || extraState_[idx].tailSamples > 0;
-                    if (!shouldStep) return;
+                    if (!shouldStep[idx]) return;
 
                     extraStepped[idx] = true;
-                    b->renderAudio(expBufL_.data(), expBufR_.data(), slice);
                     extraState_[idx].renderedSamples += static_cast<uint64_t>(slice);
 
                     float chunkPeak = 0.0f;
                     float* dstL = outL + pos;
                     float* dstR = outR + pos;
-                    std::transform(dstL, dstL + slice, expBufL_.begin(), dstL, [&chunkPeak](float a, float v) noexcept {
+                    std::transform(dstL, dstL + slice, expBufL_[idx].begin(), dstL, [&chunkPeak](float a, float v) noexcept {
                         chunkPeak = std::max(chunkPeak, std::fabs(v));
                         return a + v;
                     });
-                    std::transform(dstR, dstR + slice, expBufR_.begin(), dstR, [&chunkPeak](float a, float v) noexcept {
+                    std::transform(dstR, dstR + slice, expBufR_[idx].begin(), dstR, [&chunkPeak](float a, float v) noexcept {
                         chunkPeak = std::max(chunkPeak, std::fabs(v));
                         return a + v;
                     });
@@ -831,7 +1049,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                     const bool voiceActive = std::any_of(vIdx.begin(), vIdx.end(), [&b](int v) noexcept {
                         return b->getVoiceLevel(v) > 1.0e-4f;
                     });
-                    if (heldOnBoard > 0 || chunkPeak > 1.0e-5f || voiceActive) {
+                    if (heldCounts[idx] > 0 || chunkPeak > 1.0e-5f || voiceActive) {
                         const double holdMs = b->hasFxTailEnabled() ? 1600.0 : 400.0;
                         const int holdSamples = std::max(1, static_cast<int>(std::lround(holdMs * sampleRate_ * 0.001)));
                         extraState_[idx].tailSamples = std::max(extraState_[idx].tailSamples, holdSamples);
@@ -1005,8 +1223,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 }
 
 int OpenAN1xProcessor::getCurrentProgram() {
-    std::lock_guard<std::mutex> lock(boardMutex_);
-    return board_.getCurrentVoiceNumber();
+    return currentProgramAtomic_.load(std::memory_order_relaxed);
 }
 
 void OpenAN1xProcessor::setCurrentProgram(int index) {
@@ -1046,12 +1263,12 @@ void OpenAN1xProcessor::setCurrentProgram(int index) {
 }
 
 const juce::String OpenAN1xProcessor::getProgramName(int index) {
-    std::lock_guard<std::mutex> lock(boardMutex_);
-    if (!board_.isRomLoaded())
-        return juce::String::formatted("%03d (No ROM)", std::clamp(index, 0, 127) + 1);
     const int idx = std::clamp(index, 0, 127);
+    const auto cache = voiceNamesBuf_.read();
+    if (!cache.romLoaded)
+        return juce::String::formatted("%03d (No ROM)", idx + 1);
     // Not formatted("%s"): Windows _vsnwprintf reads a char* %s argument as UTF-16.
-    return (juce::String::formatted("%03d ", idx + 1) + juce::String(board_.getVoiceName(idx))).trimEnd();
+    return (juce::String::formatted("%03d ", idx + 1) + juce::String(cache.names[idx])).trimEnd();
 }
 
 std::vector<juce::String> OpenAN1xProcessor::getAllVoiceNames() const {
@@ -1068,22 +1285,31 @@ std::vector<juce::String> OpenAN1xProcessor::getAllVoiceNames() const {
 }
 
 void OpenAN1xProcessor::getStateInformation(juce::MemoryBlock& destData) {
-    juce::ValueTree root("OpenAN1xState");
-    root.setProperty("version", 3, nullptr);
-    root.addChild(apvts.copyState(), -1, nullptr);
-
+    std::vector<uint8_t> sramCopy(openan1x::AN1xBoard::kSramSize, 0u);
+    std::array<uint8_t, openan1x::AN1xBoard::kEditBufSize> editBuf{};
+    juce::String romPathCopy;
+    int voiceCopy = 0;
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         const auto& sram = board_.getSram();
-        const auto editBuf = board_.captureEditBuffer();
-        root.setProperty("sram", juce::Base64::toBase64(sram.data(), sram.size()), nullptr);
-        root.setProperty("editBuf", juce::Base64::toBase64(editBuf.data(), editBuf.size()), nullptr);
-        root.setProperty("romPath", loadedRomPath_, nullptr);
-        root.setProperty("voice", board_.getCurrentVoiceNumber(), nullptr);
-        root.setProperty("expandedPoly", expandedPoly_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
-        root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
+        const size_t copyBytes = std::min(sramCopy.size(), sram.size());
+        if (copyBytes > 0)
+            std::memcpy(sramCopy.data(), sram.data(), copyBytes);
+        editBuf = board_.captureEditBuffer();
+        romPathCopy = loadedRomPath_;
+        voiceCopy = board_.getCurrentVoiceNumber();
     }
+
+    juce::ValueTree root("OpenAN1xState");
+    root.setProperty("version", 3, nullptr);
+    root.addChild(apvts.copyState(), -1, nullptr);
+    root.setProperty("sram", juce::Base64::toBase64(sramCopy.data(), sramCopy.size()), nullptr);
+    root.setProperty("editBuf", juce::Base64::toBase64(editBuf.data(), editBuf.size()), nullptr);
+    root.setProperty("romPath", romPathCopy, nullptr);
+    root.setProperty("voice", voiceCopy, nullptr);
+    root.setProperty("expandedPoly", expandedPoly_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorWidth", savedEditorW_.load(std::memory_order_relaxed), nullptr);
+    root.setProperty("editorHeight", savedEditorH_.load(std::memory_order_relaxed), nullptr);
 
     midiCc_.writeState(root);
     if (auto abXml = abSlots_.toXml())
@@ -1979,6 +2205,35 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     s.variWet  = fx.variWet;
     s.delayLvl = fx.delayLvl;
     s.revLvl   = fx.revLvl;
+
+    currentProgramAtomic_.store(s.currentVoice, std::memory_order_relaxed);
+    const auto& sram = board_.getSram();
+    uint64_t namesHash = s.romLoaded ? 14695981039346656037ULL : 1099511628211ULL;
+    size_t slotIdx = 0;
+    while (slotIdx < 128u) {
+        const size_t base = slotIdx * openan1x::AN1xBoard::kVoiceSramSize;
+        if (base + 10u <= sram.size()) {
+            size_t chIdx = 0;
+            while (chIdx < 10u) {
+                namesHash ^= static_cast<uint64_t>(sram[base + chIdx]);
+                namesHash *= 1099511628211ULL;
+                ++chIdx;
+            }
+        }
+        ++slotIdx;
+    }
+    if (namesHash != lastVoiceNamesHash_) {
+        lastVoiceNamesHash_ = namesHash;
+        VoiceNameCache cache;
+        cache.romLoaded = s.romLoaded;
+        int voiceIdx = 0;
+        while (s.romLoaded && voiceIdx < 128) {
+            const auto vn = board_.getVoiceName(voiceIdx);
+            copyStr(cache.names[voiceIdx], vn.c_str());
+            ++voiceIdx;
+        }
+        voiceNamesBuf_.publish(cache);
+    }
 
     snapPodBuf_.publish(s);
 }

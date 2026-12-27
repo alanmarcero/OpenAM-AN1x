@@ -1,5 +1,8 @@
 # OpenAM-AN1x changes
 
+## 1.2.11
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `H8/3002` byte-swapped fast-memory pointers and `VOP3` envelope-rate LUTs, parallelized active multi-board blocks via `MultiBoardPool`, and made `getCurrentProgram` and `getProgramName` lock-free.
+
 ## 1.2.10
 - Displayed the plugin version (`v1.2.10`) cleanly in the bottom-right corner of the hover info bar, clear of hover text and the resize grip.
 

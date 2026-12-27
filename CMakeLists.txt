@@ -136,6 +136,12 @@ if(OPENAN1X_BUILD_PLUGIN)
             juce::juce_gui_extra
         PUBLIC
             juce::juce_recommended_config_flags)
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenAN1x PUBLIC /O2 /clang:-O3)
+        add_library(openan1x_clang_o3 INTERFACE)
+        target_compile_options(openan1x_clang_o3 INTERFACE /O2 /clang:-O3)
+        target_link_libraries(OpenAN1x PUBLIC openan1x_clang_o3)
+    endif()
 
     openam_configure_audio_drivers(OpenAN1x)
     openam_attach_low_latency_standalone(OpenAN1x "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")

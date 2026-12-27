@@ -256,8 +256,8 @@ private:
     std::array<std::unique_ptr<openan1x::AN1xBoard>, kExtraBoards> extraBoards_{};
     std::array<ExtraBoardState, kExtraBoards> extraState_{};
     openan1x::BoardVoiceRouter voiceRouter_;
-    std::vector<float> expBufL_;
-    std::vector<float> expBufR_;
+    std::array<std::vector<float>, kExtraBoards> expBufL_{};
+    std::array<std::vector<float>, kExtraBoards> expBufR_{};
     std::array<uint64_t, 16> activeNotesChLo_{};
     std::array<uint64_t, 16> activeNotesChHi_{};
     void releaseTrackedNotesLocked(int channelFilter);
@@ -316,8 +316,16 @@ private:
     double midiClockPhase_ = 0.0;
     float lastCpuPct_ = 0.0f;
 
+    struct VoiceNameCache {
+        bool romLoaded = false;
+        char names[128][12]{};
+    };
+
     suite::SpscRing<UiCmd, 256> uiCmdFifo_;
     mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+    mutable suite::TripleBuffer<VoiceNameCache> voiceNamesBuf_;
+    std::atomic<int> currentProgramAtomic_{ 0 };
+    uint64_t lastVoiceNamesHash_ = 0;
 
     juce::String loadedRomPath_;
     std::string loadedRomSha256_;

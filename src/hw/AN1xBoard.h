@@ -199,6 +199,8 @@ public:
     static constexpr double kCpuPerSamp  = H83002::kClockHz / kInternalSr; // 362.8118...
 
     AN1xBoard();
+    AN1xBoard(const AN1xBoard&) = delete;
+    AN1xBoard& operator=(const AN1xBoard&) = delete;
 
     // Load 1 MB AN1x ROM (auto-detects raw big-endian vs 16-bit byte-swapped EPROM dump).
     // Also reconstructs the VOP3 1 Mbit Table Mask ROM from 0x0E496C.
