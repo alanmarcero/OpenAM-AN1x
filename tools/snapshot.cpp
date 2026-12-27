@@ -1263,6 +1263,22 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         }
         tmpRom.deleteFile();
         check(polyProcOk, "Idle extra boards consume zero steps and wake on 24-note chords");
+
+        const auto& edChildren = ed.getChildren();
+        const auto hbIt = std::find_if(edChildren.begin(), edChildren.end(),
+                                       [](juce::Component* ch) { return dynamic_cast<suite::HoverInfoBar*>(ch) != nullptr; });
+        suite::HoverInfoBar* hoverBar = nullptr;
+        if (hbIt != edChildren.end())
+            hoverBar = dynamic_cast<suite::HoverInfoBar*>(*hbIt);
+        const juce::String expectedVer = "v" JucePlugin_VersionString;
+        bool verOk = hoverBar != nullptr && hoverBar->versionText() == expectedVer;
+        if (hoverBar != nullptr) {
+            hoverBar->setVersionText("v9.9.9");
+            verOk = verOk && hoverBar->versionText() == "v9.9.9";
+            hoverBar->setVersionText(expectedVer);
+            verOk = verOk && hoverBar->versionText() == expectedVer;
+        }
+        check(verOk, "HoverInfoBar displays JucePlugin_VersionString and supports setVersionText");
     }
 }
 

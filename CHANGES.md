@@ -1,5 +1,8 @@
 # OpenAM-AN1x changes
 
+## 1.2.10
+- Displayed the plugin version (`v1.2.10`) cleanly in the bottom-right corner of the hover info bar, clear of hover text and the resize grip.
+
 ## 1.2.9
 - Raised default polyphony to 30 voices (15 dual-layer/unison voices) by stacking three synchronized 10-voice AN1x hardware boards with least-busy/round-robin voice routing, exact per-note board ownership, sustain-pedal tracking, primary-board routing for Mono/Legato/Arp-Seq patches, and idle gating so silent expansion boards consume ~zero CPU.
 - Excluded Python host wrappers (`python`, `python3*`, `pythonw`) from writing the last-session file, and verified the Windows VST3 binary is present and non-empty before `pluginval` and packaging in CI.

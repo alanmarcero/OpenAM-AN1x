@@ -154,7 +154,8 @@ if(OPENAN1X_BUILD_PLUGIN)
             JUCE_REPORT_APP_USAGE=0
             JUCE_STANDALONE_APPLICATION=1
             JucePlugin_Build_Standalone=0
-            JUCE_MODAL_LOOPS_PERMITTED=1)
+            JUCE_MODAL_LOOPS_PERMITTED=1
+            JucePlugin_VersionString="${PLUGIN_VERSION}")
         target_link_libraries(OpenAN1xShot PRIVATE
             an1x_core
             OpenAN1xFonts
