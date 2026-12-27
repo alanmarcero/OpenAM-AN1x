@@ -50,6 +50,7 @@ option(OPENAN1X_BUILD_TESTS "Build standalone hardware unit tests" ON)
 if(OPENAN1X_BUILD_TESTS)
     add_executable(an1x_tests tests/an1x_tests.cpp)
     target_link_libraries(an1x_tests PRIVATE an1x_core)
+    add_test(NAME an1x_board_router_tests COMMAND an1x_tests --unit)
 
     add_executable(an1x_preset_tests tests/preset_bank_tests.cpp)
     target_compile_definitions(an1x_preset_tests PRIVATE

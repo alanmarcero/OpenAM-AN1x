@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
 
 namespace {
 
@@ -344,9 +345,12 @@ void OpenAN1xProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         std::lock_guard<std::mutex> lock(boardMutex_);
         sampleRate_ = std::max(8000.0, sampleRate);
         board_.setHostSampleRate(sampleRate_);
-        if (boardExp_) boardExp_->setHostSampleRate(sampleRate_);
-        expBufL_.assign(static_cast<size_t>(std::max(512, samplesPerBlock)), 0.0f);
-        expBufR_.assign(static_cast<size_t>(std::max(512, samplesPerBlock)), 0.0f);
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [this](auto& b) {
+            if (b) b->setHostSampleRate(sampleRate_);
+        });
+        const size_t expBufLen = static_cast<size_t>(std::max(4096, samplesPerBlock));
+        expBufL_.assign(expBufLen, 0.0f);
+        expBufR_.assign(expBufLen, 0.0f);
         analogUnison_.prepare(sampleRate_);
         safetyLimiter_.prepare(sampleRate_);
         const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
@@ -366,56 +370,190 @@ void OpenAN1xProcessor::releaseResources() {
     safetyLimiter_.reset();
 }
 
+uint64_t OpenAN1xProcessor::getExtraBoardRenderedSamples(int extraIdx) const noexcept {
+    if (extraIdx < 0 || extraIdx >= kExtraBoards) return 0;
+    std::lock_guard<std::mutex> lock(boardMutex_);
+    return extraState_[static_cast<size_t>(extraIdx)].renderedSamples;
+}
+
+void OpenAN1xProcessor::syncExtraBoardsFromPrimaryLocked() {
+    voiceRouter_.clearAll();
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
+    if (!expandedPoly_.load(std::memory_order_relaxed) || !board_.isRomLoaded()) {
+        std::for_each(extraState_.begin(), extraState_.end(), [](ExtraBoardState& st) noexcept {
+            st.syncSamples = 0;
+            st.tailSamples = 0;
+        });
+        return;
+    }
+
+    size_t idx = 0;
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+        if (!b) b = std::make_unique<openan1x::AN1xBoard>();
+        b->cloneFrom(board_);
+        extraState_[idx].syncSamples = 0;
+        extraState_[idx].tailSamples = 0;
+        ++idx;
+    });
+}
+
+void OpenAN1xProcessor::mirrorEditBufferToExtrasLocked() {
+    const auto eb = board_.captureEditBuffer();
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&eb](auto& b) {
+        if (b && b->isRomLoaded()) b->restoreEditBuffer(eb);
+    });
+    markExtraSyncLocked(60.0);
+}
+
+void OpenAN1xProcessor::markExtraSyncLocked(double ms) noexcept {
+    const int needed = std::max(1, static_cast<int>(std::lround(ms * sampleRate_ * 0.001)));
+    size_t idx = 0;
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](const auto& b) noexcept {
+        if (b && b->isRomLoaded() && extraState_[idx].syncSamples < needed)
+            extraState_[idx].syncSamples = needed;
+        ++idx;
+    });
+}
+
+void OpenAN1xProcessor::broadcastMidiToExtrasLocked(const uint8_t* data, size_t len, double syncMs) {
+    if (data == nullptr || len == 0) return;
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [data, len](auto& b) {
+        if (b && b->isRomLoaded()) b->sendMidiMessage(data, len);
+    });
+    markExtraSyncLocked(syncMs);
+}
+
+void OpenAN1xProcessor::routeNoteLocked(const uint8_t raw[3], int note, uint8_t vel, bool isNoteOn) {
+    const int ch = static_cast<int>(raw[0] & 0x0Fu);
+    const size_t chIdx = static_cast<size_t>(ch);
+    const int n7 = note & 0x7F;
+    const uint8_t msg[3] = { raw[0], static_cast<uint8_t>(n7), vel };
+
+    if (!isNoteOn) {
+        if (n7 < 64) activeNotesChLo_[chIdx] &= ~(1ULL << n7);
+        if (n7 >= 64) activeNotesChHi_[chIdx] &= ~(1ULL << (n7 - 64));
+        const int owner = voiceRouter_.routeNoteOff(ch, n7);
+        if (owner > 0 && owner < kNumBoards) {
+            const size_t eIdx = static_cast<size_t>(owner - 1);
+            if (extraBoards_[eIdx] && extraBoards_[eIdx]->isRomLoaded()) {
+                extraBoards_[eIdx]->sendMidiMessage(msg, 3);
+                const int minSync = std::max(1, static_cast<int>(std::lround(40.0 * sampleRate_ * 0.001)));
+                extraState_[eIdx].syncSamples = std::max(extraState_[eIdx].syncSamples, minSync);
+                return;
+            }
+        }
+        board_.sendMidiMessage(msg, 3);
+        return;
+    }
+
+    if (n7 < 64) activeNotesChLo_[chIdx] |= (1ULL << n7);
+    if (n7 >= 64) activeNotesChHi_[chIdx] |= (1ULL << (n7 - 64));
+
+    const bool extrasReady = expandedPoly_.load(std::memory_order_relaxed)
+                             && std::all_of(extraBoards_.begin(), extraBoards_.end(), [](const auto& b) noexcept {
+                                    return b != nullptr && b->isRomLoaded();
+                                });
+    const bool primaryOnly = board_.noteRequiresPrimaryBoard(n7);
+    const auto route = voiceRouter_.allocateNoteOn(ch, n7, extrasReady, primaryOnly);
+
+    if (route.releaseBoard > 0 && route.releaseBoard < kNumBoards) {
+        const size_t relIdx = static_cast<size_t>(route.releaseBoard - 1);
+        if (extraBoards_[relIdx] && extraBoards_[relIdx]->isRomLoaded()) {
+            const uint8_t relOff[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n7), 0u };
+            extraBoards_[relIdx]->sendMidiMessage(relOff, 3);
+            const int minSync = std::max(1, static_cast<int>(std::lround(40.0 * sampleRate_ * 0.001)));
+            extraState_[relIdx].syncSamples = std::max(extraState_[relIdx].syncSamples, minSync);
+        }
+    }
+
+    if (route.board > 0 && route.board < kNumBoards) {
+        const size_t eIdx = static_cast<size_t>(route.board - 1);
+        if (extraBoards_[eIdx] && extraBoards_[eIdx]->isRomLoaded()) {
+            extraBoards_[eIdx]->sendMidiMessage(msg, 3);
+            const double holdMs = extraBoards_[eIdx]->hasFxTailEnabled() ? 1600.0 : 600.0;
+            const int holdSamples = std::max(1, static_cast<int>(std::lround(holdMs * sampleRate_ * 0.001)));
+            const int minSync = std::max(1, static_cast<int>(std::lround(40.0 * sampleRate_ * 0.001)));
+            extraState_[eIdx].tailSamples = std::max(extraState_[eIdx].tailSamples, holdSamples);
+            extraState_[eIdx].syncSamples = std::max(extraState_[eIdx].syncSamples, minSync);
+            return;
+        }
+    }
+
+    board_.sendMidiMessage(msg, 3);
+}
+
 void OpenAN1xProcessor::releaseTrackedNotesLocked(int channelFilter) {
     const int chStart = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 0;
     const int chEnd   = (channelFilter >= 0 && channelFilter < 16) ? channelFilter : 15;
-    for (int ch = chStart; ch <= chEnd; ++ch) {
+    std::array<int, 16> chList{};
+    std::iota(chList.begin(), chList.end(), 0);
+    std::for_each(chList.begin() + chStart, chList.begin() + chEnd + 1, [&](int ch) {
         const auto idx = static_cast<size_t>(ch);
         const uint64_t lo = activeNotesChLo_[idx];
         const uint64_t hi = activeNotesChHi_[idx];
         activeNotesChLo_[idx] = 0;
         activeNotesChHi_[idx] = 0;
-        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0)
-            continue;
+        if (channelFilter < 0 && lo == 0 && hi == 0 && ch != 0 && !voiceRouter_.isSustainDown(ch)) {
+            voiceRouter_.clearChannel(ch);
+            return;
+        }
         const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
         board_.sendMidiMessage(susOff, 3);
-        if (boardExp_) boardExp_->sendMidiMessage(susOff, 3);
-        for (int n = 0; n < 64; ++n) {
-            if ((lo >> n) & 1ULL) {
-                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
-                board_.sendMidiMessage(off, 3);
-                if (boardExp_) boardExp_->sendMidiMessage(off, 3);
+        broadcastMidiToExtrasLocked(susOff, 3, 40.0);
+
+        auto sendNoteOffToOwner = [&](int note) {
+            const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(note), 0u };
+            const int owner = voiceRouter_.noteOwner(ch, note);
+            if (owner > 0 && owner < kNumBoards) {
+                const size_t eIdx = static_cast<size_t>(owner - 1);
+                if (extraBoards_[eIdx] && extraBoards_[eIdx]->isRomLoaded()) {
+                    extraBoards_[eIdx]->sendMidiMessage(off, 3);
+                    const int minSync = std::max(1, static_cast<int>(std::lround(40.0 * sampleRate_ * 0.001)));
+                    extraState_[eIdx].syncSamples = std::max(extraState_[eIdx].syncSamples, minSync);
+                    return;
+                }
             }
-            if ((hi >> n) & 1ULL) {
-                const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n + 64), 0u };
-                board_.sendMidiMessage(off, 3);
-                if (boardExp_) boardExp_->sendMidiMessage(off, 3);
-            }
-        }
-    }
+            board_.sendMidiMessage(off, 3);
+        };
+
+        std::array<int, 64> bitIdx{};
+        std::iota(bitIdx.begin(), bitIdx.end(), 0);
+        std::for_each(bitIdx.begin(), bitIdx.end(), [&](int n) {
+            if ((lo >> n) & 1ULL) sendNoteOffToOwner(n);
+            if ((hi >> n) & 1ULL) sendNoteOffToOwner(n + 64);
+        });
+        voiceRouter_.clearChannel(ch);
+    });
 }
 
 void OpenAN1xProcessor::reset() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     uint16_t activeMask = 1u; // always include channel 0 without overflowing the 256-byte SCI1 RX FIFO
-    for (int ch = 0; ch < 16; ++ch) {
-        if ((activeNotesChLo_[static_cast<size_t>(ch)] | activeNotesChHi_[static_cast<size_t>(ch)]) != 0)
+    std::array<int, 16> chList{};
+    std::iota(chList.begin(), chList.end(), 0);
+    std::for_each(chList.begin(), chList.end(), [&](int ch) {
+        const size_t idx = static_cast<size_t>(ch);
+        if ((activeNotesChLo_[idx] | activeNotesChHi_[idx]) != 0 || voiceRouter_.isSustainDown(ch))
             activeMask |= static_cast<uint16_t>(1u << ch);
-    }
+    });
     releaseTrackedNotesLocked(-1);
-    for (int ch = 0; ch < 16; ++ch) {
-        if ((activeMask & (1u << ch)) == 0) continue;
+    std::for_each(chList.begin(), chList.end(), [&](int ch) {
+        if ((activeMask & (1u << ch)) == 0) return;
         const uint8_t ano[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
         const uint8_t aso[3] = { static_cast<uint8_t>(0xB0u | ch), 120u, 0u };
         board_.sendMidiMessage(ano, 3);
         board_.sendMidiMessage(aso, 3);
-        if (boardExp_) {
-            boardExp_->sendMidiMessage(ano, 3);
-            boardExp_->sendMidiMessage(aso, 3);
-        }
-    }
+        broadcastMidiToExtrasLocked(ano, 3, 40.0);
+        broadcastMidiToExtrasLocked(aso, 3, 40.0);
+    });
     board_.getMdspMutable().clearAudioState();
-    if (boardExp_) boardExp_->getMdspMutable().clearAudioState();
+    size_t eIdx = 0;
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+        if (b) b->getMdspMutable().clearAudioState();
+        extraState_[eIdx].tailSamples = 0;
+        ++eIdx;
+    });
     midiOutFramer_.reset();
     analogUnison_.reset();
     safetyLimiter_.reset();
@@ -433,7 +571,10 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 const int k = std::clamp(cmd.i1, 0, 7);
                 lastKnobSent_[static_cast<size_t>(k)] = cmd.f1;
                 board_.setKnob(k, cmd.f1);
-                if (boardExp_) boardExp_->setKnob(k, cmd.f1);
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [k, v = cmd.f1](auto& b) {
+                    if (b && b->isRomLoaded()) b->setKnob(k, v);
+                });
+                markExtraSyncLocked(80.0);
                 break;
             }
             case UiCmd::Type::PitchBend: {
@@ -442,10 +583,10 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 const int val14 = std::clamp(int(std::lround((cmd.f1 * 0.5f + 0.5f) * 16383.0f)), 0, 16383);
                 const uint8_t pb[3] = { 0xE0, uint8_t(val14 & 0x7F), uint8_t((val14 >> 7) & 0x7F) };
                 board_.sendMidiMessage(pb, 3);
-                if (boardExp_) {
-                    boardExp_->setPitchBend(cmd.f1);
-                    boardExp_->sendMidiMessage(pb, 3);
-                }
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [v = cmd.f1](auto& b) {
+                    if (b && b->isRomLoaded()) b->setPitchBend(v);
+                });
+                broadcastMidiToExtrasLocked(pb, 3, 40.0);
                 break;
             }
             case UiCmd::Type::ModWheel: {
@@ -455,10 +596,10 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 const uint8_t ccVal = uint8_t(std::clamp(int(std::lround(cmd.f1 * 127.0f)), 0, 127));
                 const uint8_t mw[3] = { 0xB0, 1, ccVal };
                 board_.sendMidiMessage(mw, 3);
-                if (boardExp_) {
-                    boardExp_->setModWheel(cmd.f1);
-                    boardExp_->sendMidiMessage(mw, 3);
-                }
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [v = cmd.f1](auto& b) {
+                    if (b && b->isRomLoaded()) b->setModWheel(v);
+                });
+                broadcastMidiToExtrasLocked(mw, 3, 80.0);
                 break;
             }
             case UiCmd::Type::Ribbon:
@@ -468,44 +609,48 @@ void OpenAN1xProcessor::drainUiCommandsLocked() {
                 lastRibbonXSent_ = cmd.f1;
                 lastRibbonZSent_ = cmd.f2;
                 board_.setRibbon(cmd.f1, cmd.f2, cmd.i1 != 0);
-                if (boardExp_) boardExp_->setRibbon(cmd.f1, cmd.f2, cmd.i1 != 0);
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [x = cmd.f1, z = cmd.f2, t = (cmd.i1 != 0)](auto& b) {
+                    if (b && b->isRomLoaded()) b->setRibbon(x, z, t);
+                });
+                markExtraSyncLocked(80.0);
                 break;
             case UiCmd::Type::VirtualMidi:
                 if (cmd.midiLen > 0) {
                     if (cmd.midiLen >= 3) {
                         const uint8_t st = cmd.midiBytes[0] & 0xF0u;
-                        const size_t ch = cmd.midiBytes[0] & 0x0Fu;
                         const int n = cmd.midiBytes[1] & 0x7F;
                         if (st == 0x90u && cmd.midiBytes[2] > 0) {
-                            if (n < 64) activeNotesChLo_[ch] |= (1ULL << n);
-                            else        activeNotesChHi_[ch] |= (1ULL << (n - 64));
-                        } else if (st == 0x80u || (st == 0x90u && cmd.midiBytes[2] == 0)) {
-                            if (n < 64) activeNotesChLo_[ch] &= ~(1ULL << n);
-                            else        activeNotesChHi_[ch] &= ~(1ULL << (n - 64));
+                            routeNoteLocked(cmd.midiBytes, n, cmd.midiBytes[2], true);
+                            break;
+                        }
+                        if (st == 0x80u || (st == 0x90u && cmd.midiBytes[2] == 0)) {
+                            routeNoteLocked(cmd.midiBytes, n, cmd.midiBytes[2], false);
+                            break;
                         }
                     }
                     board_.sendMidiMessage(cmd.midiBytes, cmd.midiLen);
-                    if (boardExp_) boardExp_->sendMidiMessage(cmd.midiBytes, cmd.midiLen);
+                    broadcastMidiToExtrasLocked(cmd.midiBytes, cmd.midiLen, 40.0);
                 }
                 break;
             case UiCmd::Type::Panic: {
                 uint16_t activeMask = 1u;
-                for (int ch = 0; ch < 16; ++ch) {
-                    if ((activeNotesChLo_[static_cast<size_t>(ch)] | activeNotesChHi_[static_cast<size_t>(ch)]) != 0)
+                std::array<int, 16> chList{};
+                std::iota(chList.begin(), chList.end(), 0);
+                std::for_each(chList.begin(), chList.end(), [&](int ch) {
+                    const size_t idx = static_cast<size_t>(ch);
+                    if ((activeNotesChLo_[idx] | activeNotesChHi_[idx]) != 0 || voiceRouter_.isSustainDown(ch))
                         activeMask |= static_cast<uint16_t>(1u << ch);
-                }
+                });
                 releaseTrackedNotesLocked(-1);
-                for (int ch = 0; ch < 16; ++ch) {
-                    if ((activeMask & (1u << ch)) == 0) continue;
+                std::for_each(chList.begin(), chList.end(), [&](int ch) {
+                    if ((activeMask & (1u << ch)) == 0) return;
                     const uint8_t ano[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
                     const uint8_t aso[3] = { static_cast<uint8_t>(0xB0u | ch), 120u, 0u };
                     board_.sendMidiMessage(ano, 3);
                     board_.sendMidiMessage(aso, 3);
-                    if (boardExp_) {
-                        boardExp_->sendMidiMessage(ano, 3);
-                        boardExp_->sendMidiMessage(aso, 3);
-                    }
-                }
+                    broadcastMidiToExtrasLocked(ano, 3, 40.0);
+                    broadcastMidiToExtrasLocked(aso, 3, 40.0);
+                });
                 analogUnison_.reset();
                 safetyLimiter_.reset();
                 setToastLocked("All Notes Off");
@@ -582,20 +727,28 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const bool  fxEnabled  = MidiCcMapping::valueForEntry(ccFxEnabled_) > 0.5f;
     board_.setMasterGain(masterGain);
     board_.setEffectsEnabled(fxEnabled);
-    if (boardExp_) {
-        boardExp_->setMasterGain(masterGain);
-        boardExp_->setEffectsEnabled(fxEnabled);
-    }
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [masterGain, fxEnabled](auto& b) {
+        if (!b) return;
+        b->setMasterGain(masterGain);
+        b->setEffectsEnabled(fxEnabled);
+    });
 
     // Zero-allocation APVTS knob + performance sync (O(1) MidiCc entry reads)
-    for (int i = 0; i < 8; ++i) {
+    bool knobChanged = false;
+    std::array<int, 8> knobIndices{};
+    std::iota(knobIndices.begin(), knobIndices.end(), 0);
+    std::for_each(knobIndices.begin(), knobIndices.end(), [&](int i) {
         const float v = MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]);
-        if (std::fabs(v - lastKnobSent_[static_cast<size_t>(i)]) > 0.002f) {
-            lastKnobSent_[static_cast<size_t>(i)] = v;
-            board_.setKnob(i, v);
-            if (boardExp_) boardExp_->setKnob(i, v);
-        }
-    }
+        if (std::fabs(v - lastKnobSent_[static_cast<size_t>(i)]) <= 0.002f) return;
+        lastKnobSent_[static_cast<size_t>(i)] = v;
+        board_.setKnob(i, v);
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [i, v](auto& b) {
+            if (b && b->isRomLoaded()) b->setKnob(i, v);
+        });
+        knobChanged = true;
+    });
+    if (knobChanged) markExtraSyncLocked(80.0);
+
     const float modV = MidiCcMapping::valueForEntry(ccModWheel_);
     if (std::fabs(modV - lastModWheelSent_) > 0.002f) {
         lastModWheelSent_ = modV;
@@ -603,10 +756,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         board_.setModWheel(modV);
         const uint8_t mw[3] = { 0xB0u, 1u, static_cast<uint8_t>(std::clamp(int(std::lround(modV * 127.0f)), 0, 127)) };
         board_.sendMidiMessage(mw, 3);
-        if (boardExp_) {
-            boardExp_->setModWheel(modV);
-            boardExp_->sendMidiMessage(mw, 3);
-        }
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [modV](auto& b) {
+            if (b && b->isRomLoaded()) b->setModWheel(modV);
+        });
+        broadcastMidiToExtrasLocked(mw, 3, 80.0);
     }
     const float ribX = MidiCcMapping::valueForEntry(ccRibbonX_);
     const float ribZ = MidiCcMapping::valueForEntry(ccRibbonZ_);
@@ -617,7 +770,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         ribbonZUi_ = ribZ;
         ribbonTouchedUi_ = (ribZ > 0.01f);
         board_.setRibbon(ribX, ribZ, ribbonTouchedUi_);
-        if (boardExp_) boardExp_->setRibbon(ribX, ribZ, ribbonTouchedUi_);
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [ribX, ribZ, t = ribbonTouchedUi_](auto& b) {
+            if (b && b->isRomLoaded()) b->setRibbon(ribX, ribZ, t);
+        });
+        markExtraSyncLocked(80.0);
     }
 
     double hostBpm = 120.0;
@@ -630,19 +786,63 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     }
     emitMidiClockIfNeededLocked(numSamples, hostBpm, hostPlaying);
 
-    const bool useExp = expandedPoly_.load(std::memory_order_relaxed)
-                        && boardExp_ != nullptr && boardExp_->isRomLoaded()
-                        && static_cast<int>(expBufL_.size()) >= numSamples;
+    std::array<bool, kExtraBoards> extraStepped{};
+    const int scratchCap = static_cast<int>(expBufL_.size());
 
     auto renderChunk = [&](int offset, int count) {
-        if (count <= 0) return;
-        board_.renderAudio(outL + offset, outR + offset, count);
-        if (useExp) {
-            boardExp_->renderAudio(expBufL_.data(), expBufR_.data(), count);
-            for (int i = 0; i < count; ++i) {
-                outL[offset + i] += expBufL_[static_cast<size_t>(i)];
-                outR[offset + i] += expBufR_[static_cast<size_t>(i)];
+        int remaining = count;
+        int pos = offset;
+        while (remaining > 0) {
+            const int slice = (scratchCap > 0) ? std::min(remaining, scratchCap) : remaining;
+            board_.renderAudio(outL + pos, outR + pos, slice);
+
+            if (scratchCap > 0) {
+                size_t eIdx = 0;
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+                    const size_t idx = eIdx++;
+                    if (!b || !b->isRomLoaded()) return;
+                    const int heldOnBoard = voiceRouter_.boardActiveNotes(static_cast<int>(idx + 1));
+                    const bool shouldStep = heldOnBoard > 0
+                                            || b->hasPendingMidiRx()
+                                            || extraState_[idx].syncSamples > 0
+                                            || extraState_[idx].tailSamples > 0;
+                    if (!shouldStep) return;
+
+                    extraStepped[idx] = true;
+                    b->renderAudio(expBufL_.data(), expBufR_.data(), slice);
+                    extraState_[idx].renderedSamples += static_cast<uint64_t>(slice);
+
+                    float chunkPeak = 0.0f;
+                    float* dstL = outL + pos;
+                    float* dstR = outR + pos;
+                    std::transform(dstL, dstL + slice, expBufL_.begin(), dstL, [&chunkPeak](float a, float v) noexcept {
+                        chunkPeak = std::max(chunkPeak, std::fabs(v));
+                        return a + v;
+                    });
+                    std::transform(dstR, dstR + slice, expBufR_.begin(), dstR, [&chunkPeak](float a, float v) noexcept {
+                        chunkPeak = std::max(chunkPeak, std::fabs(v));
+                        return a + v;
+                    });
+
+                    extraState_[idx].syncSamples = std::max(0, extraState_[idx].syncSamples - slice);
+
+                    std::array<int, 10> vIdx{};
+                    std::iota(vIdx.begin(), vIdx.end(), 0);
+                    const bool voiceActive = std::any_of(vIdx.begin(), vIdx.end(), [&b](int v) noexcept {
+                        return b->getVoiceLevel(v) > 1.0e-4f;
+                    });
+                    if (heldOnBoard > 0 || chunkPeak > 1.0e-5f || voiceActive) {
+                        const double holdMs = b->hasFxTailEnabled() ? 1600.0 : 400.0;
+                        const int holdSamples = std::max(1, static_cast<int>(std::lround(holdMs * sampleRate_ * 0.001)));
+                        extraState_[idx].tailSamples = std::max(extraState_[idx].tailSamples, holdSamples);
+                        return;
+                    }
+                    extraState_[idx].tailSamples = std::max(0, extraState_[idx].tailSamples - slice);
+                });
             }
+
+            pos += slice;
+            remaining -= slice;
         }
     };
 
@@ -652,7 +852,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         if (sz <= 0) return;
         if (msg.isSysEx()) {
             board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-            if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+            broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), static_cast<double>(sz) * 0.35 + 150.0);
             return;
         }
         if (rt.midiChannelFilter > 0 && msg.getChannel() != rt.midiChannelFilter)
@@ -664,7 +864,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             if (cc == 120 || cc == 123) {
                 releaseTrackedNotesLocked(static_cast<int>(raw[0] & 0x0Fu));
                 board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-                if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+                broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
                 if (cc == 120) {
                     analogUnison_.reset();
                     safetyLimiter_.reset();
@@ -678,21 +878,28 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 ribbonTouchedUi_ = false;
                 board_.setPitchBend(0.0f);
                 board_.setModWheel(0.0f);
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [](auto& b) {
+                    if (!b || !b->isRomLoaded()) return;
+                    b->setPitchBend(0.0f);
+                    b->setModWheel(0.0f);
+                });
                 midiCc_.clearPerformance();
                 board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-                if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+                broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
                 return;
             }
-            if (cc == 64 && rt.sustainInverted) {
-                uint8_t inv[3] = { raw[0], 64u, static_cast<uint8_t>(127 - val) };
-                board_.sendMidiMessage(inv, 3);
-                if (useExp) boardExp_->sendMidiMessage(inv, 3);
+            if (cc == 64) {
+                const int effectiveVal = rt.sustainInverted ? (127 - val) : val;
+                voiceRouter_.setSustainPedal(static_cast<int>(raw[0] & 0x0Fu), effectiveVal >= 64);
+                const uint8_t sus[3] = { raw[0], 64u, static_cast<uint8_t>(effectiveVal) };
+                board_.sendMidiMessage(sus, 3);
+                broadcastMidiToExtrasLocked(sus, 3, 40.0);
                 return;
             }
             if (midiCc_.applyCc(cc, val)) return;
             if (cc == 1) modWheelUi_ = static_cast<float>(val) / 127.0f;
             board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-            if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+            broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
             return;
         }
 
@@ -700,7 +907,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             if (rt.ignoreProgramChange) return;
             midiCc_.clearPerformance();
             board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-            if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+            broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 420.0);
             return;
         }
 
@@ -708,33 +915,14 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
-            uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), vel };
-            const size_t ch = raw[0] & 0x0Fu;
-            const int n7 = note & 0x7F;
-            if (n7 < 64) activeNotesChLo_[ch] |= (1ULL << n7);
-            else         activeNotesChHi_[ch] |= (1ULL << (n7 - 64));
-            if (useExp && ((++expRobin_) & 1u) != 0u) {
-                noteBoardAssign_[static_cast<size_t>(note & 0x7F)] = 1;
-                boardExp_->sendMidiMessage(shaped, 3);
-            } else {
-                noteBoardAssign_[static_cast<size_t>(note & 0x7F)] = 0;
-                board_.sendMidiMessage(shaped, 3);
-            }
+            routeNoteLocked(raw, note, vel, true);
             return;
         }
 
         if (msg.isNoteOff()) {
             const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                    static_cast<suite::ScaleLockType>(rt.scaleLockType));
-            uint8_t shaped[3] = { raw[0], static_cast<uint8_t>(note & 0x7F), raw[2] };
-            const size_t ch = raw[0] & 0x0Fu;
-            const int n7 = note & 0x7F;
-            if (n7 < 64) activeNotesChLo_[ch] &= ~(1ULL << n7);
-            else         activeNotesChHi_[ch] &= ~(1ULL << (n7 - 64));
-            if (useExp && noteBoardAssign_[static_cast<size_t>(note & 0x7F)] == 1)
-                boardExp_->sendMidiMessage(shaped, 3);
-            else
-                board_.sendMidiMessage(shaped, 3);
+            routeNoteLocked(raw, note, raw[2], false);
             return;
         }
 
@@ -742,7 +930,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             const uint8_t shaped = static_cast<uint8_t>(suite::shapeVelocity127(msg.getChannelPressureValue(), rt.aftertouchCurve));
             uint8_t atMsg[2] = { raw[0], shaped };
             board_.sendMidiMessage(atMsg, 2);
-            if (useExp) boardExp_->sendMidiMessage(atMsg, 2);
+            broadcastMidiToExtrasLocked(atMsg, 2, 40.0);
             return;
         }
 
@@ -751,7 +939,7 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         }
 
         board_.sendMidiMessage(raw, static_cast<size_t>(sz));
-        if (useExp) boardExp_->sendMidiMessage(raw, static_cast<size_t>(sz));
+        broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
     };
 
     // Sample-accurate MIDI sub-block rendering
@@ -796,6 +984,11 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         midiOutFramer_.pushByteToMidiBuffer(txByte, 0, midiMessages);
 
     board_.decayMeters();
+    size_t decayIdx = 0;
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+        if (extraStepped[decayIdx] && b) b->decayMeters();
+        ++decayIdx;
+    });
 
     if (toastFramesRemaining_ > 0) {
         toastFramesRemaining_ = std::max(0, toastFramesRemaining_ - numSamples);
@@ -821,20 +1014,28 @@ void OpenAN1xProcessor::setCurrentProgram(int index) {
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.isRomLoaded()) return;
-        if (bundledVoiceActive_) {
+        const bool wasBundled = bundledVoiceActive_;
+        if (wasBundled) {
             // Firmware skips a redundant PC to the active slot; bounce off it to reload SRAM.
             if (board_.getCurrentVoiceNumber() == idx) sendProgramChange(board_, idx ^ 1);
-            if (boardExp_ && boardExp_->isRomLoaded() && boardExp_->getCurrentVoiceNumber() == idx)
-                sendProgramChange(*boardExp_, idx ^ 1);
             bundledVoiceActive_ = false;
         }
         const uint8_t pc[2] = { 0xC0, uint8_t(idx) };
         board_.sendMidiMessage(pc, 2);
         advanceOfflineMsLocked(380.0);
-        if (boardExp_ && boardExp_->isRomLoaded()) {
-            boardExp_->sendMidiMessage(pc, 2);
-            float l = 0.0f, r = 0.0f;
-            for (int i = 0; i < 16000; ++i) boardExp_->stepSample48k(l, r);
+
+        const bool canCloneQuiet = voiceRouter_.totalActiveNotes() == 0
+                                   && board_.getPeakL() < 1.0e-4f
+                                   && board_.getPeakR() < 1.0e-4f;
+        if (canCloneQuiet) {
+            syncExtraBoardsFromPrimaryLocked();
+        }
+        if (!canCloneQuiet) {
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [idx, wasBundled](auto& b) {
+                if (!b || !b->isRomLoaded()) return;
+                if (wasBundled && b->getCurrentVoiceNumber() == idx) sendProgramChange(*b, idx ^ 1);
+                sendProgramChange(*b, idx);
+            });
         }
         if (hwMidiLinkOut_) hwMidiLinkOut_->sendMessageNow(juce::MidiMessage::programChange(1, idx));
         refreshSnapshotLocked();
@@ -868,7 +1069,7 @@ std::vector<juce::String> OpenAN1xProcessor::getAllVoiceNames() const {
 
 void OpenAN1xProcessor::getStateInformation(juce::MemoryBlock& destData) {
     juce::ValueTree root("OpenAN1xState");
-    root.setProperty("version", 2, nullptr);
+    root.setProperty("version", 3, nullptr);
     root.addChild(apvts.copyState(), -1, nullptr);
 
     {
@@ -1007,13 +1208,15 @@ void OpenAN1xProcessor::setStateInformation(const void* data, int sizeInBytes) {
                     extRestored = true;
                 }
             }
-            if (root.hasProperty("expandedPoly"))
+            const int stateVersion = int(root.getProperty("version", 1));
+            if (root.hasProperty("expandedPoly") && (stateVersion >= 3 || bool(root.getProperty("expandedPoly"))))
                 expandedPoly_.store(bool(root.getProperty("expandedPoly")), std::memory_order_relaxed);
             if (root.hasProperty("editorWidth"))
                 savedEditorW_.store(int(root.getProperty("editorWidth")), std::memory_order_relaxed);
             if (root.hasProperty("editorHeight"))
                 savedEditorH_.store(int(root.getProperty("editorHeight")), std::memory_order_relaxed);
 
+            syncExtraBoardsFromPrimaryLocked();
             refreshSnapshotLocked();
         }
         if (extRestored)
@@ -1109,14 +1312,7 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
         loadedRomCrc32_ = crc;
         if (persistPath) saveRomPathConfig(loadedRomPath_);
         board_.bootToReady(265000);
-        if (expandedPoly_.load(std::memory_order_relaxed)) {
-            boardExp_ = std::make_unique<openan1x::AN1xBoard>();
-            boardExp_->setHostSampleRate(sampleRate_);
-            if (boardExp_->loadRom(bytes.data(), bytes.size())) {
-                if (seedDefaultBank) seedBundledBankIntoBoard(*boardExp_);
-                boardExp_->bootToReady(265000);
-            }
-        }
+        syncExtraBoardsFromPrimaryLocked();
         if (persistPath) setToastLocked("Loaded AN1x ROM: " + entryName);
         refreshSnapshotLocked();
     }
@@ -1150,11 +1346,25 @@ void OpenAN1xProcessor::autoDiscoverAndLoadRom() {
 }
 
 void OpenAN1xProcessor::sendMidiChunkedLocked(const uint8_t* data, size_t len) {
+    const bool mirrorLive = voiceRouter_.totalActiveNotes() > 0
+                            || board_.getPeakL() >= 1.0e-4f
+                            || board_.getPeakR() >= 1.0e-4f;
+    const int chunkSteps = static_cast<int>(std::lround(50.0 * openan1x::AN1xBoard::kInternalSr * 0.001));
     size_t pos = 0;
     while (pos < len) {
         const size_t chunk = std::min<size_t>(128, len - pos);
         board_.sendMidiMessage(data + pos, chunk);
         advanceOfflineMsLocked(50.0); // 128 B at 31,250 bps takes 40.96 ms; keep 256 B SCI1 RX FIFO clear
+        if (mirrorLive) {
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+                if (!b || !b->isRomLoaded()) return;
+                b->sendMidiMessage(data + pos, chunk);
+                float l = 0.0f;
+                float r = 0.0f;
+                int rem = chunkSteps;
+                while (rem-- > 0) b->stepSample48k(l, r);
+            });
+        }
         pos += chunk;
     }
 }
@@ -1170,8 +1380,13 @@ bool OpenAN1xProcessor::loadSysexFromFile(const juce::File& file) {
             refreshSnapshotLocked();
             return false;
         }
+        const bool mirrorLive = voiceRouter_.totalActiveNotes() > 0
+                                || board_.getPeakL() >= 1.0e-4f
+                                || board_.getPeakR() >= 1.0e-4f;
         sendMidiChunkedLocked(bytes, mb.getSize());
         advanceOfflineMsLocked(120.0);
+        if (!mirrorLive) syncExtraBoardsFromPrimaryLocked();
+        if (mirrorLive) markExtraSyncLocked(120.0);
         setToastLocked("Imported SysEx: " + file.getFileName());
         refreshSnapshotLocked();
     }
@@ -1203,12 +1418,17 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
 
     std::lock_guard<std::mutex> lock(boardMutex_);
     if (!syxRanges.empty()) {
-        for (const auto& [off, len] : syxRanges) {
-            if (board_.isRomLoaded()) {
-                sendMidiChunkedLocked(data + off, len);
-            }
+        const bool mirrorLive = voiceRouter_.totalActiveNotes() > 0
+                                || board_.getPeakL() >= 1.0e-4f
+                                || board_.getPeakR() >= 1.0e-4f;
+        std::for_each(syxRanges.begin(), syxRanges.end(), [&](const auto& range) {
+            if (board_.isRomLoaded()) sendMidiChunkedLocked(data + range.first, range.second);
+        });
+        if (board_.isRomLoaded()) {
+            advanceOfflineMsLocked(100.0);
+            if (!mirrorLive) syncExtraBoardsFromPrimaryLocked();
+            if (mirrorLive) markExtraSyncLocked(100.0);
         }
-        if (board_.isRomLoaded()) advanceOfflineMsLocked(100.0);
         setToastLocked("Imported AN1xEdit (.an1): " + file.getFileName());
         refreshSnapshotLocked();
         lastSession_.markDirty();
@@ -1229,6 +1449,7 @@ bool OpenAN1xProcessor::loadAn1File(const juce::File& file) {
         std::memcpy(eb.data() + (openan1x::AN1xBoard::kStepSeqOffset - openan1x::AN1xBoard::kEditBufOffset),
                     v0 + 0x0450u, openan1x::AN1xBoard::kStepSeqSize);
         board_.restoreEditBuffer(eb);
+        mirrorEditBufferToExtrasLocked();
         setToastLocked("Imported AN1xEdit Voice (.an1): " + file.getFileName());
         refreshSnapshotLocked();
         lastSession_.markDirty();
@@ -1295,6 +1516,7 @@ bool OpenAN1xProcessor::importSramBackup(const juce::File& file) {
         if (board_.isRomLoaded()) {
             board_.reset(true);
             board_.bootToReady(265000);
+            syncExtraBoardsFromPrimaryLocked();
         }
         refreshSnapshotLocked();
     }
@@ -1314,9 +1536,12 @@ suite::HardwareRomInfo OpenAN1xProcessor::buildHardwareRomInfo() const {
     info.firmwareRevision = board_.isRomLoaded()
         ? (board_.getDualVop3Flag() ? "OS v1.04 | Dual YSS236 VOP3 (10v)" : "OS v1.04 | Single VOP3")
         : "No ROM Loaded";
+    const bool expanded = expandedPoly_.load(std::memory_order_relaxed);
     info.dspTelemetry = juce::String::formatted(
-        "H8/3002 @ 16 MHz + 2x VOP3 + YSS233 MDSP | Poly %dv | Load %.1f%%",
-        expandedPoly_.load(std::memory_order_relaxed) ? 20 : 10, lastCpuPct_);
+        "H8/3002 @ 16 MHz + %dx VOP3 + YSS233 MDSP | Poly %dv | Load %.1f%%",
+        expanded ? 2 * kNumBoards : 2,
+        expanded ? openan1x::BoardVoiceRouter::kTotalVoices : openan1x::BoardVoiceRouter::kVoicesPerBoard,
+        lastCpuPct_);
     return info;
 }
 
@@ -1330,8 +1555,18 @@ void OpenAN1xProcessor::setPanelSwitch(openan1x::AN1xBoard::SwitchId sw, bool pr
     {
         std::lock_guard<std::mutex> lock(boardMutex_);
         if (!board_.isRomLoaded()) return;
+        const int prevVoice = board_.getCurrentVoiceNumber();
         board_.setPanelSwitch(sw, pressed);
         advanceOfflineMsLocked(pressed ? 45.0 : 35.0);
+        if (!pressed) {
+            const int curVoice = board_.getCurrentVoiceNumber();
+            if (curVoice != prevVoice) {
+                std::for_each(extraBoards_.begin(), extraBoards_.end(), [curVoice](auto& b) {
+                    if (b && b->isRomLoaded()) sendProgramChange(*b, curVoice);
+                });
+            }
+            mirrorEditBufferToExtrasLocked();
+        }
         refreshSnapshotLocked();
     }
     if (!pressed) {
@@ -1366,6 +1601,7 @@ void OpenAN1xProcessor::triggerSceneControlMorph() {
         board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene1, false);
         board_.setPanelSwitch(openan1x::AN1xBoard::SwitchId::Scene2, false);
         advanceOfflineMsLocked(35.0);
+        mirrorEditBufferToExtrasLocked();
         refreshSnapshotLocked();
     }
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
@@ -1427,6 +1663,10 @@ void OpenAN1xProcessor::triggerDemoMode() {
 void OpenAN1xProcessor::copyScene1To2() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     board_.copyScene1To2();
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [](auto& b) {
+        if (b && b->isRomLoaded()) b->copyScene1To2();
+    });
+    markExtraSyncLocked(60.0);
     setToastLocked("Copied Scene 1 -> Scene 2");
     refreshSnapshotLocked();
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -1436,6 +1676,10 @@ void OpenAN1xProcessor::copyScene1To2() {
 void OpenAN1xProcessor::swapScenes() {
     std::lock_guard<std::mutex> lock(boardMutex_);
     board_.swapScenes();
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [](auto& b) {
+        if (b && b->isRomLoaded()) b->swapScenes();
+    });
+    markExtraSyncLocked(60.0);
     setToastLocked("Swapped Scene 1 <-> Scene 2");
     refreshSnapshotLocked();
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -1505,7 +1749,12 @@ uint8_t OpenAN1xProcessor::readEditBufferByte(size_t relOffset) const {
 void OpenAN1xProcessor::writeEditBufferByte(size_t relOffset, uint8_t val) {
     if (relOffset >= openan1x::AN1xBoard::kEditBufSize) return;
     std::lock_guard<std::mutex> lock(boardMutex_);
-    board_.writeSram(static_cast<uint32_t>(openan1x::AN1xBoard::kEditBufOffset + relOffset), val);
+    const uint32_t addr = static_cast<uint32_t>(openan1x::AN1xBoard::kEditBufOffset + relOffset);
+    board_.writeSram(addr, val);
+    std::for_each(extraBoards_.begin(), extraBoards_.end(), [addr, val](auto& b) {
+        if (b && b->isRomLoaded()) b->writeSram(addr, val);
+    });
+    markExtraSyncLocked(60.0);
     patchDirty_.store(true, std::memory_order_relaxed);
     lastSession_.markDirty();
 }
@@ -1528,18 +1777,69 @@ juce::String OpenAN1xProcessor::hardwareMidiLinkName() const {
 
 void OpenAN1xProcessor::setExpandedPolyphony(bool enable) {
     expandedPoly_.store(enable, std::memory_order_relaxed);
-    if (enable && loadedRomPath_.isNotEmpty()) {
-        std::vector<uint8_t> bytes;
-        juce::String nm;
-        if (tryLoadRomBytesFromFile(juce::File(loadedRomPath_), bytes, nm)) {
-            std::lock_guard<std::mutex> lock(boardMutex_);
-            if (!boardExp_) {
-                boardExp_ = std::make_unique<openan1x::AN1xBoard>();
-                boardExp_->setHostSampleRate(sampleRate_);
-                if (boardExp_->loadRom(bytes.data(), bytes.size())) {
+    {
+        std::lock_guard<std::mutex> lock(boardMutex_);
+        if (!enable) {
+            std::array<int, 16> chList{};
+            std::iota(chList.begin(), chList.end(), 0);
+            std::for_each(chList.begin(), chList.end(), [&](int ch) {
+                const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+                bool chTouched = voiceRouter_.isSustainDown(ch);
+                std::array<int, 128> notes{};
+                std::iota(notes.begin(), notes.end(), 0);
+                std::for_each(notes.begin(), notes.end(), [&](int n) {
+                    const int owner = voiceRouter_.noteOwner(ch, n);
+                    if (owner <= 0 || owner >= kNumBoards) return;
+                    const size_t eIdx = static_cast<size_t>(owner - 1);
+                    if (extraBoards_[eIdx] && extraBoards_[eIdx]->isRomLoaded()) {
+                        const uint8_t off[3] = { static_cast<uint8_t>(0x80u | ch), static_cast<uint8_t>(n), 0u };
+                        extraBoards_[eIdx]->sendMidiMessage(off, 3);
+                        chTouched = true;
+                    }
+                    const size_t chIdx = static_cast<size_t>(ch);
+                    if (n < 64) activeNotesChLo_[chIdx] &= ~(1ULL << n);
+                    if (n >= 64) activeNotesChHi_[chIdx] &= ~(1ULL << (n - 64));
+                });
+                if (chTouched) broadcastMidiToExtrasLocked(susOff, 3, 40.0);
+            });
+            voiceRouter_.clearExtraBoards();
+        }
+        if (enable && board_.isRomLoaded()) {
+            const bool needInit = std::any_of(extraBoards_.begin(), extraBoards_.end(), [](const auto& b) noexcept {
+                return !b || !b->isRomLoaded();
+            });
+            if (needInit) {
+                const bool canCloneQuiet = voiceRouter_.totalActiveNotes() == 0
+                                           && board_.getPeakL() < 1.0e-4f
+                                           && board_.getPeakR() < 1.0e-4f;
+                if (canCloneQuiet) {
+                    syncExtraBoardsFromPrimaryLocked();
+                }
+                if (!canCloneQuiet) {
+                    const auto& rom = board_.getRom();
                     const auto& sram = board_.getSram();
-                    boardExp_->loadSram(sram.data(), sram.size());
-                    boardExp_->bootToReady(265000);
+                    const auto eb = board_.captureEditBuffer();
+                    const int curVoice = board_.getCurrentVoiceNumber();
+                    size_t idx = 0;
+                    std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+                        const size_t eIdx = idx++;
+                        if (b && b->isRomLoaded()) return;
+                        b = std::make_unique<openan1x::AN1xBoard>();
+                        b->setHostSampleRate(sampleRate_);
+                        if (!b->loadRom(rom.data(), rom.size())) return;
+                        b->loadSram(sram.data(), sram.size());
+                        b->reset(true);
+                        b->bootToReady(265000);
+                        if (b->getCurrentVoiceNumber() != curVoice) sendProgramChange(*b, curVoice);
+                        b->restoreEditBuffer(eb);
+                        b->setMasterGain(board_.getMasterGain());
+                        b->setEffectsEnabled(board_.getEffectsEnabled());
+                        b->setPitchBend(pitchBendUi_);
+                        b->setModWheel(modWheelUi_);
+                        b->setRibbon(ribbonXUi_, ribbonZUi_, ribbonTouchedUi_);
+                        extraState_[eIdx].syncSamples = 0;
+                        extraState_[eIdx].tailSamples = 0;
+                    });
                 }
             }
         }
@@ -1555,6 +1855,7 @@ void OpenAN1xProcessor::triggerFactoryReset() {
         editRotaryPos_ = 0;
         bundledVoiceActive_ = false;
         board_.bootToReady(265000);
+        syncExtraBoardsFromPrimaryLocked();
         setToastLocked("Factory SRAM Restored (128 Voices)");
         refreshSnapshotLocked();
     }
@@ -1655,8 +1956,22 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     s.ribbonX = ribbonXUi_;
     s.ribbonZ = ribbonZUi_;
     s.ribbonTouched = ribbonTouchedUi_;
-    for (int v = 0; v < 10; ++v)
-        s.voiceLevels[static_cast<size_t>(v)] = board_.getVoiceLevel(v);
+
+    int totalActiveVoices = 0;
+    std::array<int, 10> vIdx{};
+    std::iota(vIdx.begin(), vIdx.end(), 0);
+    std::for_each(vIdx.begin(), vIdx.end(), [&](int v) {
+        float maxLvl = board_.getVoiceLevel(v);
+        if (maxLvl > 0.01f) ++totalActiveVoices;
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](const auto& b) {
+            if (!b || !b->isRomLoaded()) return;
+            const float lvl = b->getVoiceLevel(v);
+            if (lvl > 0.01f) ++totalActiveVoices;
+            if (lvl > maxLvl) maxLvl = lvl;
+        });
+        s.voiceLevels[static_cast<size_t>(v)] = maxLvl;
+    });
+    s.activeVoices = totalActiveVoices;
     board_.copyScopeSamples(s.scope.data(), openan1x::AN1xBoard::kScopeSize);
 
     const auto& fx = board_.getMdsp().getParams();
@@ -1695,6 +2010,7 @@ OpenAN1xProcessor::UiSnapshot OpenAN1xProcessor::getUiSnapshot() const {
     out.ribbonZ = pod.ribbonZ;
     out.ribbonTouched = pod.ribbonTouched;
     out.voiceLevels = pod.voiceLevels;
+    out.activeVoices = pod.activeVoices;
     out.scope = pod.scope;
     out.variType = pod.variType;
     out.variWet = pod.variWet;
@@ -1864,10 +2180,13 @@ bool OpenAN1xProcessor::loadVoiceIntoEditBuffer(const std::array<uint8_t, openan
         const auto& sram = board_.getSram();
         bool matchesSram = off + kAn1xSramVoiceLen <= sram.size()
                            && std::memcmp(sram.data() + off, voice.data(), kAn1xSramVoiceLen) == 0;
-        if (matchesSram && boardExp_ && boardExp_->isRomLoaded()) {
-            const auto& expSram = boardExp_->getSram();
-            matchesSram = off + kAn1xSramVoiceLen <= expSram.size()
-                          && std::memcmp(expSram.data() + off, voice.data(), kAn1xSramVoiceLen) == 0;
+        if (matchesSram) {
+            matchesSram = std::all_of(extraBoards_.begin(), extraBoards_.end(), [&](const auto& b) {
+                if (!b || !b->isRomLoaded()) return true;
+                const auto& expSram = b->getSram();
+                return off + kAn1xSramVoiceLen <= expSram.size()
+                       && std::memcmp(expSram.data() + off, voice.data(), kAn1xSramVoiceLen) == 0;
+            });
         }
         if (matchesSram) {
             lock.unlock();
@@ -1875,8 +2194,15 @@ bool OpenAN1xProcessor::loadVoiceIntoEditBuffer(const std::array<uint8_t, openan
             return true;
         }
         loadVoiceViaScratchSlot(board_, voice, slot);
-        if (boardExp_ && boardExp_->isRomLoaded())
-            loadVoiceViaScratchSlot(*boardExp_, voice, slot);
+        const bool canCloneQuiet = voiceRouter_.totalActiveNotes() == 0
+                                   && board_.getPeakL() < 1.0e-4f
+                                   && board_.getPeakR() < 1.0e-4f;
+        if (canCloneQuiet) syncExtraBoardsFromPrimaryLocked();
+        if (!canCloneQuiet) {
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [&](auto& b) {
+                if (b && b->isRomLoaded()) loadVoiceViaScratchSlot(*b, voice, slot);
+            });
+        }
         bundledVoiceActive_ = true;
         setToastLocked("Loaded preset: " + name);
         refreshSnapshotLocked();
@@ -2120,6 +2446,7 @@ void OpenAN1xProcessor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool p
         std::memcpy(buf.data(), eb->getData(), buf.size());
         std::lock_guard<std::mutex> lock(boardMutex_);
         board_.restoreEditBuffer(buf);
+        mirrorEditBufferToExtrasLocked();
         refreshSnapshotLocked();
     }
 }

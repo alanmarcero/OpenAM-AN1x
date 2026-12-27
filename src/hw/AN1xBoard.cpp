@@ -801,4 +801,72 @@ bool AN1xBoard::isIrq4Asserted() const {
     return vop3_[0].isIrqPending() || vop3_[1].isIrqPending();
 }
 
+void AN1xBoard::cloneFrom(const AN1xBoard& src) {
+    if (this == &src) return;
+    rom_ = src.rom_;
+    sram_ = src.sram_;
+    romLoaded_ = src.romLoaded_;
+    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize));
+    auto cpuState = src.cpu_.captureState();
+    cpuState.sci1RxHead = 0;
+    cpuState.sci1RxTail = 0;
+    cpuState.sci1RxCount = 0;
+    cpu_.restoreState(cpuState);
+    vop3_[0] = src.vop3_[0];
+    vop3_[1] = src.vop3_[1];
+    mdsp_ = src.mdsp_;
+    mdsp_.clearAudioState();
+    lcd_ = src.lcd_;
+    switchMatrix_.fill(0);
+    switchCol_ = 0;
+    adcMuxSel_ = src.adcMuxSel_;
+    adcValues_ = src.adcValues_;
+    midiOutHead_ = 0;
+    midiOutTail_ = 0;
+    cpuCycleAccum_ = src.cpuCycleAccum_;
+    setHostSampleRate(src.hostSr_);
+    std::memset(histL_, 0, sizeof(histL_));
+    std::memset(histR_, 0, sizeof(histR_));
+    masterGain_ = src.masterGain_;
+    masterGainCur_ = src.masterGain_;
+    masterGainTarget_ = src.masterGain_;
+    masterGainStep_ = 0.0f;
+    masterGainLeft_ = 0;
+    fxEnabled_ = src.fxEnabled_;
+    peakL_ = 0.0f;
+    peakR_ = 0.0f;
+    dcX1L_ = 0.0f;
+    dcY1L_ = 0.0f;
+    dcX1R_ = 0.0f;
+    dcY1R_ = 0.0f;
+    voiceLevels_.fill(0.0f);
+    scopeRing_.fill(0.0f);
+    scopeWriteIdx_ = 0;
+    fxSyncCounter_ = src.fxSyncCounter_;
+}
+
+bool AN1xBoard::noteRequiresPrimaryBoard(int note) const noexcept {
+    // Arp/Step Sequencer (+0x50) must see all chord notes on one board.
+    if (sram_[kEditBufOffset + 0x50u] != 0u) return true;
+
+    const uint8_t sceneSel = sram_[kEditBufOffset + 0x0Bu];
+    const uint8_t layerMode = sram_[kEditBufOffset + 0x0Cu];
+    const bool s1Mono = sram_[kScene1Offset] != 0u;
+    const bool s2Mono = sram_[kScene2Offset] != 0u;
+
+    if (layerMode <= 1u) return (sceneSel == 2u) ? s2Mono : s1Mono;
+    if (layerMode <= 3u) return s1Mono || s2Mono;
+
+    const int splitPt = int(sram_[kEditBufOffset + 0x12u]);
+    if (note < splitPt) return s1Mono;
+    if (note > splitPt) return s2Mono;
+    return s1Mono || s2Mono;
+}
+
+bool AN1xBoard::hasFxTailEnabled() const noexcept {
+    if (!fxEnabled_) return false;
+    const auto& fx = mdsp_.getParams();
+    return fx.delayLvl > 0u || fx.revLvl > 0u;
+}
+
 } // namespace openan1x

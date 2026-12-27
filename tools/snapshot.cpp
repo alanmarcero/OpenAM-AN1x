@@ -510,13 +510,17 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
               "Extended Settings hides every control whose setting the plugin never reads");
     }
 
-    // 9g. Validators and test hosts stay out of the last-session file
+    // 9g. Validators, test hosts, and Python wrappers stay out of the last-session file
     {
         check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
                   && suite::LastSessionState::isPluginHelperProcessName("pluginval")
                   && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+                  && suite::LastSessionState::isPluginHelperProcessName("python")
+                  && suite::LastSessionState::isPluginHelperProcessName("python3")
+                  && suite::LastSessionState::isPluginHelperProcessName("python3.12")
+                  && suite::LastSessionState::isPluginHelperProcessName("pythonw")
                   && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
-              "Validators and test hosts do not write the last-session file");
+              "Validators, test hosts, and Python processes do not write the last-session file");
     }
 
     // 9j. Crash recovery checks the settings file that the Standalone app writes
@@ -1215,6 +1219,51 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         }
         check(kbGuardOk, "An1xKeyboard ignores right/Alt down, ignores secondary right mouseUp, and releases off-keybed drag");
     }
+
+    // 17. 3-board 30-voice polyphony default, telemetry, idle-gating, and >=24 simultaneous note routing
+    {
+        check(proc.isExpandedPolyphony()
+                  && proc.buildHardwareRomInfo().dspTelemetry.contains("Poly 30v"),
+              "30-voice expanded polyphony (3 stacked boards) is enabled by default and reported in telemetry");
+
+        const auto synthRom = makeSynthRom();
+        const juce::File tmpRom = juce::File::createTempFile(".an1x_poly30.bin");
+        bool polyProcOk = false;
+        if (tmpRom.replaceWithData(synthRom.data(), synthRom.size())) {
+            OpenAN1xProcessor polyProc;
+            polyProc.setPlayConfigDetails(0, 2, 48000.0, 256);
+            polyProc.prepareToPlay(48000.0, 256);
+            if (polyProc.loadRomFromFile(tmpRom, false, false)) {
+                // Idle extra boards must not step when no notes or sync events arrive
+                juce::AudioBuffer<float> buf(2, 256);
+                juce::MidiBuffer midi;
+                polyProc.processBlock(buf, midi);
+                polyProc.processBlock(buf, midi);
+                const bool idleZeroSteps = polyProc.getExtraBoardRenderedSamples(0) == 0
+                                           && polyProc.getExtraBoardRenderedSamples(1) == 0;
+
+                // 24 simultaneous notes wake Boards 1 & 2 cleanly
+                std::array<int, 24> chord24{};
+                std::iota(chord24.begin(), chord24.end(), 48);
+                std::for_each(chord24.begin(), chord24.end(), [&](int n) {
+                    midi.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(100)), 0);
+                });
+                polyProc.processBlock(buf, midi);
+                midi.clear();
+                const bool extrasWoke = polyProc.getExtraBoardRenderedSamples(0) == 256
+                                        && polyProc.getExtraBoardRenderedSamples(1) == 256;
+
+                std::for_each(chord24.begin(), chord24.end(), [&](int n) {
+                    midi.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+                });
+                polyProc.processBlock(buf, midi);
+                midi.clear();
+                polyProcOk = idleZeroSteps && extrasWoke;
+            }
+        }
+        tmpRom.deleteFile();
+        check(polyProcOk, "Idle extra boards consume zero steps and wake on 24-note chords");
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {
@@ -1433,6 +1482,55 @@ static void verifyStuckNotes(const juce::File& rom) {
         off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
         proc.processBlockBypassed(buf, off);
         checkReleased(proc, "note-off sent while the host bypasses the plugin releases the note");
+    }
+    // 24-voice real-ROM polyphony across 3 stacked boards: loudness parity, >=24 simultaneous voices, clean release & idle sleep
+    {
+        if (const auto* polyPatch = proc.patchManager().findByUri("rom_factory::016"))
+            proc.loadPatchRecord(suite::PatchRecord(*polyPatch));
+        if (auto* fx = proc.apvts.getParameter("fx_enabled")) fx->setValueNotifyingHost(0.0f);
+
+        auto measureSingleNote = [&](bool expanded) {
+            proc.setExpandedPolyphony(expanded);
+            proc.sendAllNotesOff();
+            renderReleaseTail(proc, 0.5);
+            playNotes(proc, { 60 }, true);
+            const float peak = renderReleaseTail(proc, 0.35);
+            playNotes(proc, { 60 }, false);
+            renderReleaseTail(proc, 1.5);
+            return peak;
+        };
+        const float single10v = measureSingleNote(false);
+        const float single30v = measureSingleNote(true);
+        const bool loudnessMatches = single10v > 0.02f
+                                     && std::fabs(single30v - single10v) < single10v * 0.15f;
+        std::printf("  single-voice peak: 10v=%.4f 30v=%.4f\n", single10v, single30v);
+        check(loudnessMatches, "Single-voice loudness with 3 stacked boards matches 1 board");
+
+        std::array<int, 24> chord24{};
+        std::iota(chord24.begin(), chord24.end(), 48);
+        juce::MidiBuffer on24;
+        std::for_each(chord24.begin(), chord24.end(), [&](int n) {
+            on24.addEvent(juce::MidiMessage::noteOn(1, n, juce::uint8(96)), 0);
+        });
+        processWithMidi(proc, on24, kHostBlock);
+        const float chordPeak = renderReleaseTail(proc, 0.4);
+        const int active24 = proc.getUiSnapshot().activeVoices;
+        std::printf("  24-note chord: peak=%.4f activeVoices=%d\n", chordPeak, active24);
+        check(chordPeak > 0.05f && active24 >= 24, "24 simultaneous notes sound across 3 stacked boards without stealing");
+
+        juce::MidiBuffer off24;
+        std::for_each(chord24.begin(), chord24.end(), [&](int n) {
+            off24.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+        });
+        processWithMidi(proc, off24, kHostBlock);
+        checkReleased(proc, "24-note chord across 3 boards releases cleanly to silence");
+
+        const uint64_t b1Before = proc.getExtraBoardRenderedSamples(0);
+        const uint64_t b2Before = proc.getExtraBoardRenderedSamples(1);
+        renderReleaseTail(proc, 0.2);
+        const bool extraSlept = proc.getExtraBoardRenderedSamples(0) == b1Before
+                                && proc.getExtraBoardRenderedSamples(1) == b2Before;
+        check(extraSlept, "Extra boards return to zero-step idle sleep after 24-note release tail decays");
     }
 }
 

@@ -9,10 +9,176 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <numeric>
 #include <string>
 #include <vector>
 
 namespace openan1x {
+
+// Routes MIDI notes across up to 3 stacked 10-voice AN1x boards (30 voices total),
+// tracking per-(channel, note) board ownership and sustain pedal hold state.
+class BoardVoiceRouter {
+public:
+    static constexpr int kMaxBoards = 3;
+    static constexpr int kVoicesPerBoard = 10;
+    static constexpr int kTotalVoices = kMaxBoards * kVoicesPerBoard;
+    static constexpr int kChannels = 16;
+    static constexpr int kNotes = 128;
+
+    struct NoteOnRoute {
+        int board = 0;
+        int releaseBoard = -1;
+    };
+
+    BoardVoiceRouter() noexcept { clearAll(); }
+
+    void clearAll() noexcept {
+        std::for_each(owner_.begin(), owner_.end(), [](auto& ch) noexcept { ch.fill(-1); });
+        std::for_each(keyDown_.begin(), keyDown_.end(), [](auto& ch) noexcept { ch.fill(false); });
+        std::for_each(sustained_.begin(), sustained_.end(), [](auto& ch) noexcept { ch.fill(false); });
+        sustainDown_.fill(false);
+        activeCount_.fill(0);
+        nextBoard_ = 0;
+    }
+
+    void clearChannel(int ch) noexcept {
+        const size_t c = static_cast<size_t>(ch & 15);
+        sustainDown_[c] = false;
+        size_t note = 0;
+        std::for_each(owner_[c].begin(), owner_[c].end(), [&](int8_t& prev) noexcept {
+            if (prev >= 0 && prev < kMaxBoards && activeCount_[static_cast<size_t>(prev)] > 0)
+                --activeCount_[static_cast<size_t>(prev)];
+            prev = -1;
+            keyDown_[c][note] = false;
+            sustained_[c][note] = false;
+            ++note;
+        });
+    }
+
+    NoteOnRoute allocateNoteOn(int ch, int note, bool multiBoard, bool primaryOnly) noexcept {
+        const size_t c = static_cast<size_t>(ch & 15);
+        const size_t n = static_cast<size_t>(note & 127);
+        const int prev = owner_[c][n];
+
+        if (!multiBoard || primaryOnly) {
+            NoteOnRoute route{ 0, -1 };
+            if (prev > 0 && prev < kMaxBoards) {
+                route.releaseBoard = prev;
+                if (activeCount_[static_cast<size_t>(prev)] > 0)
+                    --activeCount_[static_cast<size_t>(prev)];
+                owner_[c][n] = -1;
+            }
+            if (owner_[c][n] != 0) {
+                owner_[c][n] = 0;
+                ++activeCount_[0];
+            }
+            keyDown_[c][n] = true;
+            sustained_[c][n] = false;
+            return route;
+        }
+
+        if (prev >= 0 && prev < kMaxBoards) {
+            keyDown_[c][n] = true;
+            sustained_[c][n] = false;
+            return { prev, -1 };
+        }
+
+        // Pick the least-busy board, breaking ties by round-robin so release tails spread evenly.
+        const std::array<int, kMaxBoards> order = {
+            nextBoard_,
+            (nextBoard_ + 1) % kMaxBoards,
+            (nextBoard_ + 2) % kMaxBoards
+        };
+        const int chosen = *std::min_element(order.begin(), order.end(), [this](int a, int b) noexcept {
+            return activeCount_[static_cast<size_t>(a)] < activeCount_[static_cast<size_t>(b)];
+        });
+        nextBoard_ = (chosen + 1) % kMaxBoards;
+        owner_[c][n] = static_cast<int8_t>(chosen);
+        keyDown_[c][n] = true;
+        sustained_[c][n] = false;
+        ++activeCount_[static_cast<size_t>(chosen)];
+        return { chosen, -1 };
+    }
+
+    int routeNoteOff(int ch, int note) noexcept {
+        const size_t c = static_cast<size_t>(ch & 15);
+        const size_t n = static_cast<size_t>(note & 127);
+        const int prev = owner_[c][n];
+        if (prev < 0 || prev >= kMaxBoards) return -1;
+
+        keyDown_[c][n] = false;
+        if (sustainDown_[c]) {
+            sustained_[c][n] = true;
+            return prev;
+        }
+        owner_[c][n] = -1;
+        sustained_[c][n] = false;
+        if (activeCount_[static_cast<size_t>(prev)] > 0)
+            --activeCount_[static_cast<size_t>(prev)];
+        return prev;
+    }
+
+    void setSustainPedal(int ch, bool down) noexcept {
+        const size_t c = static_cast<size_t>(ch & 15);
+        sustainDown_[c] = down;
+        if (down) return;
+
+        size_t note = 0;
+        std::for_each(sustained_[c].begin(), sustained_[c].end(), [&](bool& heldByPedal) noexcept {
+            if (heldByPedal && !keyDown_[c][note]) {
+                const int prev = owner_[c][note];
+                if (prev >= 0 && prev < kMaxBoards && activeCount_[static_cast<size_t>(prev)] > 0)
+                    --activeCount_[static_cast<size_t>(prev)];
+                owner_[c][note] = -1;
+            }
+            heldByPedal = false;
+            ++note;
+        });
+    }
+
+    int boardActiveNotes(int boardIdx) const noexcept {
+        if (boardIdx < 0 || boardIdx >= kMaxBoards) return 0;
+        return activeCount_[static_cast<size_t>(boardIdx)];
+    }
+
+    int totalActiveNotes() const noexcept {
+        return std::accumulate(activeCount_.begin(), activeCount_.end(), 0);
+    }
+
+    int noteOwner(int ch, int note) const noexcept {
+        return owner_[static_cast<size_t>(ch & 15)][static_cast<size_t>(note & 127)];
+    }
+
+    bool isSustainDown(int ch) const noexcept {
+        return sustainDown_[static_cast<size_t>(ch & 15)];
+    }
+
+    void clearExtraBoards() noexcept {
+        size_t ch = 0;
+        std::for_each(owner_.begin(), owner_.end(), [&](auto& row) noexcept {
+            size_t note = 0;
+            std::for_each(row.begin(), row.end(), [&](int8_t& prev) noexcept {
+                if (prev > 0 && prev < kMaxBoards) {
+                    prev = -1;
+                    keyDown_[ch][note] = false;
+                    sustained_[ch][note] = false;
+                }
+                ++note;
+            });
+            ++ch;
+        });
+        std::fill(activeCount_.begin() + 1, activeCount_.end(), 0);
+        nextBoard_ = 0;
+    }
+
+private:
+    std::array<std::array<int8_t, kNotes>, kChannels> owner_{};
+    std::array<std::array<bool, kNotes>, kChannels> keyDown_{};
+    std::array<std::array<bool, kNotes>, kChannels> sustained_{};
+    std::array<bool, kChannels> sustainDown_{};
+    std::array<int, kMaxBoards> activeCount_{};
+    int nextBoard_ = 0;
+};
 
 // Complete AN1x DM-Board & Panel Hardware Emulator:
 //   - Hitachi HD6413002 (H8/3002) @ 16.000 MHz
@@ -38,6 +204,11 @@ public:
     // Also reconstructs the VOP3 1 Mbit Table Mask ROM from 0x0E496C.
     bool loadRom(const uint8_t* data, size_t size);
     bool isRomLoaded() const { return romLoaded_; }
+    const std::vector<uint8_t>& getRom() const noexcept { return rom_; }
+    void cloneFrom(const AN1xBoard& src);
+    bool hasPendingMidiRx() const noexcept { return cpu_.hasPendingSci1Rx(); }
+    bool noteRequiresPrimaryBoard(int note) const noexcept;
+    bool hasFxTailEnabled() const noexcept;
 
     // Cold boot (optional: hold diagnostic keys at power-on)
     void reset(bool preserveNvram = false);

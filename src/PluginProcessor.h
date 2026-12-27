@@ -56,6 +56,7 @@ public:
         float ribbonZ = 0.0f;
         bool ribbonTouched = false;
         std::array<float, 10> voiceLevels{};
+        int activeVoices = 0;
         std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
 
         uint8_t variType = 0;
@@ -89,6 +90,7 @@ public:
         float ribbonZ = 0.0f;
         bool ribbonTouched = false;
         std::array<float, 10> voiceLevels{};
+        int activeVoices = 0;
         std::array<float, openan1x::AN1xBoard::kScopeSize> scope{};
         uint8_t variType = 0;
         uint8_t variWet  = 0;
@@ -154,11 +156,14 @@ public:
     uint8_t readEditBufferByte(size_t relOffset) const;
     void writeEditBufferByte(size_t relOffset, uint8_t val);
 
-    // Optional Bi-Directional Hardware MIDI Link ("AN Link") & Expanded Polyphony
+    // Optional Bi-Directional Hardware MIDI Link ("AN Link") & Expanded Polyphony (3x 10-voice boards = 30 voices)
+    static constexpr int kNumBoards = openan1x::BoardVoiceRouter::kMaxBoards;
+    static constexpr int kExtraBoards = kNumBoards - 1;
     bool setHardwareMidiLink(const juce::String& deviceId);
     juce::String hardwareMidiLinkName() const;
     void setExpandedPolyphony(bool enable);
     bool isExpandedPolyphony() const noexcept { return expandedPoly_.load(std::memory_order_relaxed); }
+    uint64_t getExtraBoardRenderedSamples(int extraIdx) const noexcept;
 
     std::vector<juce::String> getAllVoiceNames() const;
     UiSnapshot getUiSnapshot() const;
@@ -234,17 +239,29 @@ private:
     juce::MemoryBlock capturePatchStateBlock(bool tryLock = false);
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
 
+    struct ExtraBoardState {
+        int syncSamples = 0;
+        int tailSamples = 0;
+        uint64_t renderedSamples = 0;
+    };
+
+    void syncExtraBoardsFromPrimaryLocked();
+    void mirrorEditBufferToExtrasLocked();
+    void markExtraSyncLocked(double ms) noexcept;
+    void broadcastMidiToExtrasLocked(const uint8_t* data, size_t len, double syncMs = 40.0);
+    void routeNoteLocked(const uint8_t raw[3], int note, uint8_t vel, bool isNoteOn);
+
     mutable std::mutex boardMutex_;
     openan1x::AN1xBoard board_;
-    std::unique_ptr<openan1x::AN1xBoard> boardExp_;
+    std::array<std::unique_ptr<openan1x::AN1xBoard>, kExtraBoards> extraBoards_{};
+    std::array<ExtraBoardState, kExtraBoards> extraState_{};
+    openan1x::BoardVoiceRouter voiceRouter_;
     std::vector<float> expBufL_;
     std::vector<float> expBufR_;
-    std::array<uint8_t, 128> noteBoardAssign_{};
     std::array<uint64_t, 16> activeNotesChLo_{};
     std::array<uint64_t, 16> activeNotesChHi_{};
-    uint32_t expRobin_ = 0;
     void releaseTrackedNotesLocked(int channelFilter);
-    std::atomic<bool> expandedPoly_{ false };
+    std::atomic<bool> expandedPoly_{ true };
     std::unique_ptr<juce::MidiOutput> hwMidiLinkOut_;
     juce::String hwMidiLinkName_;
 

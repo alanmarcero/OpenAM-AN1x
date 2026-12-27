@@ -83,6 +83,7 @@ H83002::State H83002::captureState() const {
     s.pc = pc_;
     s.ccr = ccr_;
     s.sleeping = sleeping_ ? 1 : 0;
+    s.pad[0] = inhibitIrq_ ? 1 : 0;
     s.totalCycles = totalCycles_;
     std::memcpy(s.internalRam, internalRam_.data(), internalRam_.size());
     std::memcpy(s.sfr, sfr_.data(), sfr_.size());
@@ -106,6 +107,9 @@ void H83002::restoreState(const State& s) {
     pc_ = s.pc;
     ccr_ = s.ccr;
     sleeping_ = (s.sleeping != 0);
+    inhibitIrq_ = (s.pad[0] != 0);
+    useCachedIrq4_ = false;
+    irq4Cached_ = false;
     totalCycles_ = s.totalCycles;
     std::memcpy(internalRam_.data(), s.internalRam, internalRam_.size());
     std::memcpy(sfr_.data(), s.sfr, sfr_.size());

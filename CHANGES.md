@@ -1,5 +1,9 @@
 # OpenAM-AN1x changes
 
+## 1.2.9
+- Raised default polyphony to 30 voices (15 dual-layer/unison voices) by stacking three synchronized 10-voice AN1x hardware boards with least-busy/round-robin voice routing, exact per-note board ownership, sustain-pedal tracking, primary-board routing for Mono/Legato/Arp-Seq patches, and idle gating so silent expansion boards consume ~zero CPU.
+- Excluded Python host wrappers (`python`, `python3*`, `pythonw`) from writing the last-session file, and verified the Windows VST3 binary is present and non-empty before `pluginval` and packaging in CI.
+
 ## 1.2.8
 - Aligned all 64 knob-matrix card and hover readouts with firmware parameter ranges and enum names, and wired knob push-switches plus Shift-latch / right-click Scene and Demo switch combinations.
 - Suppressed duplicate `(128)` bank count suffixes in the Patch Browser, scaled overlays down to 65% zoom, and widened the `A>B` toolbar button.

@@ -106,6 +106,7 @@ public:
 
     // Feed an incoming MIDI byte into SCI1 RX FIFO
     void pushSci1RxByte(uint8_t byte);
+    bool hasPendingSci1Rx() const noexcept { return sci1RxCount_ > 0; }
 
     // Diagnostics & state inspection
     uint32_t getPc() const { return pc_; }

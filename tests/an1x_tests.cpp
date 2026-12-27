@@ -38,12 +38,107 @@ static double dftMag(const std::vector<double>& buf, double sr, double freq) {
     return 2.0 * std::hypot(re, im) / double(buf.size());
 }
 
+static int runUnitTestsNoRom() {
+    std::printf("=== OpenAN1x Pure C++ Unit Tests (No ROM Required) ===\n");
+
+    // 1. 3-board polyphony routing: 30 simultaneous notes spread 10/10/10 across Boards 0..2 without stealing
+    BoardVoiceRouter router;
+    std::array<int, BoardVoiceRouter::kTotalVoices> notes30{};
+    std::iota(notes30.begin(), notes30.end(), 36);
+    std::array<int, BoardVoiceRouter::kTotalVoices> assigned{};
+    std::transform(notes30.begin(), notes30.end(), assigned.begin(), [&](int n) {
+        return router.allocateNoteOn(0, n, true, false).board;
+    });
+    check(router.totalActiveNotes() == 30
+              && router.boardActiveNotes(0) == 10
+              && router.boardActiveNotes(1) == 10
+              && router.boardActiveNotes(2) == 10,
+          "3-board router allocates 30 simultaneous notes evenly (10/10/10) with zero voice stealing");
+
+    // Re-striking an already held note stays on the owning board without double-counting
+    const auto restrike = router.allocateNoteOn(0, 37, true, false);
+    check(restrike.board == assigned[1] && restrike.releaseBoard == -1 && router.totalActiveNotes() == 30,
+          "Re-striking an active note keeps its owning board and active count unchanged");
+
+    // Note Off routes to the exact owning board for every note
+    size_t idx = 0;
+    const bool allExactOff = std::all_of(notes30.begin(), notes30.end(), [&](int n) {
+        return router.routeNoteOff(0, n) == assigned[idx++];
+    });
+    check(allExactOff && router.totalActiveNotes() == 0,
+          "Note Off routes every note to its exact owning board and clears active counts");
+
+    // 2. Sustain pedal holds notes on their boards across Note Off until pedal release
+    router.setSustainPedal(0, true);
+    const auto r0 = router.allocateNoteOn(0, 60, true, false);
+    const auto r1 = router.allocateNoteOn(0, 64, true, false);
+    const auto r2 = router.allocateNoteOn(0, 67, true, false);
+    const int off0 = router.routeNoteOff(0, 60);
+    const int off1 = router.routeNoteOff(0, 64);
+    const int off2 = router.routeNoteOff(0, 67);
+    const bool heldDuringSustain = (off0 == r0.board && off1 == r1.board && off2 == r2.board)
+                                   && router.totalActiveNotes() == 3;
+    router.setSustainPedal(0, false);
+    check(heldDuringSustain && router.totalActiveNotes() == 0,
+          "Sustain pedal retains board ownership across Note Off and clears on pedal up");
+
+    // 3. Mono/primaryOnly routes exclusively to Board 0 and releases prior extra-board owner if switched
+    const auto extraHeld = router.allocateNoteOn(0, 72, true, false);
+    const auto extraHeld2 = router.allocateNoteOn(0, 76, true, false);
+    const auto switchedMono = router.allocateNoteOn(0, 76, true, true);
+    const auto pureMono = router.allocateNoteOn(0, 79, true, true);
+    const bool monoOk = (extraHeld.board != extraHeld2.board)
+                        && (extraHeld2.board == 0 || switchedMono.releaseBoard == extraHeld2.board)
+                        && switchedMono.board == 0 && pureMono.board == 0;
+    router.clearAll();
+    check(monoOk && router.totalActiveNotes() == 0,
+          "Primary-only (Mono/Legato/Arp) routes exclusively to Board 0 and releases prior extra-board owner");
+
+    // 4. AN1xBoard::noteRequiresPrimaryBoard honors Single/Dual/Split Mono/Poly and Arp/Seq bytes
+    AN1xBoard sramBoard;
+    const uint32_t kSel = uint32_t(AN1xBoard::kEditBufOffset + 0x0Bu);
+    const uint32_t kLayer = uint32_t(AN1xBoard::kEditBufOffset + 0x0Cu);
+    const uint32_t kSplit = uint32_t(AN1xBoard::kEditBufOffset + 0x12u);
+    const uint32_t kArp = uint32_t(AN1xBoard::kEditBufOffset + 0x50u);
+    const uint32_t kS1Poly = uint32_t(AN1xBoard::kScene1Offset);
+    const uint32_t kS2Poly = uint32_t(AN1xBoard::kScene2Offset);
+
+    sramBoard.writeSram(kSel, 1); sramBoard.writeSram(kLayer, 0); sramBoard.writeSram(kArp, 0);
+    sramBoard.writeSram(kS1Poly, 0); sramBoard.writeSram(kS2Poly, 0);
+    const bool singlePoly = !sramBoard.noteRequiresPrimaryBoard(60);
+
+    sramBoard.writeSram(kS1Poly, 1);
+    const bool singleMono = sramBoard.noteRequiresPrimaryBoard(60);
+
+    sramBoard.writeSram(kLayer, 2); sramBoard.writeSram(kS1Poly, 0); sramBoard.writeSram(kS2Poly, 2);
+    const bool dualWithLegato = sramBoard.noteRequiresPrimaryBoard(60);
+
+    sramBoard.writeSram(kS2Poly, 0);
+    const bool dualPoly = !sramBoard.noteRequiresPrimaryBoard(60);
+
+    sramBoard.writeSram(kLayer, 4); sramBoard.writeSram(kSplit, 60);
+    sramBoard.writeSram(kS1Poly, 2); sramBoard.writeSram(kS2Poly, 0);
+    const bool splitLowerMonoUpperPoly = sramBoard.noteRequiresPrimaryBoard(48) && !sramBoard.noteRequiresPrimaryBoard(72);
+
+    sramBoard.writeSram(kLayer, 0); sramBoard.writeSram(kS1Poly, 0); sramBoard.writeSram(kArp, 1);
+    const bool arpPrimaryOnly = sramBoard.noteRequiresPrimaryBoard(60);
+
+    check(singlePoly && singleMono && dualWithLegato && dualPoly && splitLowerMonoUpperPoly && arpPrimaryOnly,
+          "AN1xBoard::noteRequiresPrimaryBoard respects Single, Dual, Split, Mono/Legato, and Arp/Seq modes");
+
+    std::printf("\n=== Summary:%s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);
+    return gFails == 0 ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--unit") == 0)
+        return runUnitTestsNoRom();
+
     std::printf("=== OpenAN1x Hardware-Level Emulator Verification Suite ===\n");
 
     const char* romPath = (argc > 1) ? argv[1] : nullptr;
     if (!romPath) {
-        std::printf("Usage: an1x_tests <path-to-AN1x-1.04.BIN>\n");
+        std::printf("Usage: an1x_tests <path-to-AN1x-1.04.BIN> | --unit\n");
         return 1;
     }
 

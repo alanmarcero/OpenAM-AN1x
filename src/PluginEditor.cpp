@@ -2112,7 +2112,7 @@ namespace {
 
 // Phase 3 Interactive AN1x Deep Editor Overlay:
 // 4-Track Free EG curve canvas, 16-Slot Control Matrix, 16-Step Sequencer pitch grid,
-// Scene 1->2 Copy / Scene 1<->2 Swap, Expanded 20-Voice Polyphony, and AN Link HW MIDI Out.
+// Scene 1->2 Copy / Scene 1<->2 Swap, Expanded 30-Voice Polyphony, and AN Link HW MIDI Out.
 class An1xDeepEditorOverlay final : public juce::Component {
 public:
     An1xDeepEditorOverlay(OpenAN1xProcessor& proc, std::function<void()> onClose)
@@ -2133,8 +2133,8 @@ public:
         swapSceneBtn_.onClick = [this]() { proc_.swapScenes(); repaint(); };
         addAndMakeVisible(swapSceneBtn_);
 
-        expPolyBtn_.setButtonText("20-Voice Expanded Poly");
-        expPolyBtn_.setTooltip("Run a second synchronized dual-VOP3 board for 20-voice polyphony");
+        expPolyBtn_.setButtonText("30-Voice Expanded Poly");
+        expPolyBtn_.setTooltip("Run three synchronized dual-VOP3 boards for 30-voice polyphony (idle boards sleep)");
         expPolyBtn_.setToggleState(proc_.isExpandedPolyphony(), juce::dontSendNotification);
         expPolyBtn_.onClick = [this]() { proc_.setExpandedPolyphony(expPolyBtn_.getToggleState()); };
         addAndMakeVisible(expPolyBtn_);
@@ -2536,8 +2536,11 @@ void OpenAN1xEditor::syncFromProcessor() {
     suiteToolbar_->setUndoState(processor_.canUndo(), processor_.canRedo());
     suiteToolbar_->setAbState(processor_.abActiveSlot());
     suiteToolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
-    int voices = 0;
-    for (float lvl : st.voiceLevels) if (lvl > 0.01f) ++voices;
+    int voices = st.activeVoices;
+    if (voices == 0) {
+        voices = static_cast<int>(std::count_if(st.voiceLevels.begin(), st.voiceLevels.end(),
+                                                [](float lvl) noexcept { return lvl > 0.01f; }));
+    }
     suiteToolbar_->updateTelemetry(st.peakL, st.peakR, st.limiterGrDb, st.clipped, voices, st.cpuLoadPct);
 }
 
