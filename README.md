@@ -76,8 +76,6 @@ Outputs are written under `build/OpenAN1x_artefacts/Release/` (`VST3/OpenAM-AN1x
 ./build/OpenAN1xShot_artefacts/Release/OpenAN1xShot docs/screenshots/preview.png 2.0
 ```
 
-## Credits and license
+## License
 
-- Original OpenAM-AN1x code is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
-- The YSS236 ("VOP3") DSP core (`src/hw/Yss236Core.h`, `src/hw/Vop3Dsp.h`, `src/hw/Vop3Dsp.cpp`) derives from [musicastudio/VOP3](https://github.com/musicastudio/VOP3) (BSD-3-Clause), Copyright (c) Wouter van Nifterick, Zhiyuan Wan, and James Hansen, extended with AN1x-specific YSS236 behavior reverse-engineered from the v1.04 OS ROM.
-- Panel typography uses Archivo Condensed Bold and Archivo SemiCondensed Bold ([SIL OFL 1.1](fonts/OFL-Archivo.txt)).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
