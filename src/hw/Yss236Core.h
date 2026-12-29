@@ -5,25 +5,31 @@
  */
 #pragma once
 
+#include "Yss236JitX64.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace openan1x {
 
 // YSS236-F (XT013A00) "VOP3" 512-step VLIW DSP microcode execution engine.
-// Runs at 24.576 MHz / 512 steps = 48,000 Hz.
+// Runs at 22.5792 MHz / 512 steps = 44,100 Hz on AN1x hardware.
 class Yss236Core {
 public:
-    static constexpr int STEPS     = 512;
-    static constexpr int SLOTS     = 128;
-    static constexpr int LFOS      = 16;
-    static constexpr int RAM_WORDS = 1 << 18;
-    static constexpr int MCELLS    = 64;
-    static constexpr int SLOTS_IO  = 16;
+    static constexpr int STEPS          = 512;
+    static constexpr int SLOTS          = 128;
+    static constexpr int LFOS           = 16;
+    static constexpr int RAM_WORDS      = 1 << 18;
+    static constexpr int MASK_ROM_WORDS = 65536;
+    static constexpr int MCELLS         = 64;
+    static constexpr int SLOTS_IO       = 16;
+
+    using MaskRomTable = std::array<float, MASK_ROM_WORDS>;
 
     // Hardware pipeline latencies & fixed-point scales (measured on YSS236 silicon)
     static constexpr int    LAT       = 3;     // r/t write lands 3 steps later
@@ -78,21 +84,23 @@ public:
         uint8_t cskipAlu; // w1[15]=1, w3[3:0]=0xC: skip ALU/reg write of st+1..target-1 unless m_ovf
     };
 
-    static constexpr int kROff     = 0;
-    static constexpr int kRSink    = 128;
-    static constexpr int kMOff     = 129;
-    static constexpr int kMSink    = 129 + MCELLS;
-    static constexpr int kTOff     = kMSink + 1;
-    static constexpr int kTSink    = kTOff + 16;
-    static constexpr int kAccOff   = kTSink + 1;
-    static constexpr int kZeroOff  = kAccOff + 1;
-    static constexpr int kOneOff   = kZeroOff + 1;
-    static constexpr int kLoadKOff = kOneOff + 1;
+    static constexpr int kROff        = 0;
+    static constexpr int kRSink       = 128;
+    static constexpr int kMOff        = 129;
+    static constexpr int kMSink       = 129 + MCELLS;
+    static constexpr int kTOff        = kMSink + 1;
+    static constexpr int kTSink       = kTOff + 16;
+    static constexpr int kAccOff      = kTSink + 1;
+    static constexpr int kZeroOff     = kAccOff + 1;
+    static constexpr int kOneOff      = kZeroOff + 1;
+    static constexpr int kLoadKOff    = kOneOff + 1;
     static constexpr int kCoefOff     = kLoadKOff + 1;
     static constexpr int kIoOff       = kCoefOff + STEPS;   // in[4][16] (64) + lfo[16] (16) = 80
     static constexpr int kLfoOff      = kIoOff + 64;
     static constexpr int kClipAccOff  = kLfoOff + LFOS;
-    static constexpr int kBankSize    = kClipAccOff + 2;
+    static constexpr int kIdxOff      = kClipAccOff + 1;
+    static constexpr int kIdxBOff     = kIdxOff + 1;
+    static constexpr int kBankSize    = kIdxBOff + 2;
 
     enum : uint16_t {
         F_CTL       = 1u << 0,
@@ -109,12 +117,31 @@ public:
         F_CLAMP3    = 1u << 11,
         F_DM_PRE_IO = 1u << 12,
         F_DM_POST_R = 1u << 13,
+        F_TW_COEF   = 1u << 14,
+        F_SAVE_X    = 1u << 15,
     };
 
     static constexpr uint16_t F_SUPER_SLOW = F_MEM_WRITE | F_WDATA | F_CLS0 | F_CLAMP3 | F_DM_PREV;
     static constexpr double kAScale[5] = { 0.0, 1.0, -1.0, 1.0 / 32768.0, -1.0 / 32768.0 };
     static constexpr double kClipLo[2] = { -RANGE, 0.0 };
     static constexpr double kClipHi[2] = { RANGE, RANGE - 1.0 / 256.0 };
+
+    enum : uint8_t {
+        MFL_OLDER  = 1u << 0,
+        MFL_IDXA   = 1u << 1,
+        MFL_WRAP12 = 1u << 2,
+        MFL_IDXB   = 1u << 3,
+        MFL_TBL    = 1u << 4,
+    };
+
+    enum : uint8_t {
+        TWI_TFRAC    = 1u << 0,
+        TWI_IDXW2    = 1u << 1,
+        TWI_IDXW     = 1u << 2,
+        TWI_WDATA    = 1u << 3,
+        TWI_CSKIPALU = 1u << 4,
+        TWI_GATE     = 1u << 5,
+    };
 
     struct alignas(16) FastOp {
         uint16_t gOff     = kZeroOff;
@@ -131,7 +158,15 @@ public:
     };
     static_assert(sizeof(FastOp) == 16, "FastOp must be 16 bytes");
 
-    struct BankPend { uint16_t reg = kRSink; double v = 0.0; };
+    struct AuxOp {
+        uint8_t memFlags = 0;  // MFL_* bits for F_MEM_READ
+        uint8_t capMode  = 16; // 0..15=ramRing[slot], 16=keep dst, 17=noiseWord, 18=dynamic skip scan
+        uint8_t twIdx    = 0;  // [3:0]=TWI_*, [5:4]=cskipAlu/gate, [7:6]=cskipCode(0=none,1=1,2=4,3=6)
+        uint8_t target   = 0;  // CTL target low 8 bits (combined with (st & 0x100))
+    };
+    static_assert(sizeof(AuxOp) == 4, "AuxOp must be 4 bytes");
+
+    struct BankPend { uint32_t reg = kRSink; double v = 0.0; };
 
     // Host-written microcode, constants, tags, and table/delay slot offsets
     uint16_t prog[STEPS][5]  = {};
@@ -140,6 +175,7 @@ public:
     uint16_t slot[SLOTS][2]  = {};
     Op       ops[STEPS]      = {};
     FastOp   fastOps[STEPS]  = {};
+    AuxOp    auxOps[STEPS]   = {};
     uint32_t slotOff_[SLOTS] = {};
     alignas(64) double bank_[kBankSize] = {};
 
@@ -156,7 +192,12 @@ public:
     double idx       = 0.0;
     double idxB      = 0.0;
 
+    std::shared_ptr<const MaskRomTable> maskRom;
     std::vector<double> ram;
+    bool hasMutableRam  = false;
+    bool jitEnabled     = true;
+    bool dualJitEnabled = true;
+
     int32_t ptr = 0;
     int64_t n   = 0;
     uint32_t noise_ = 1;
@@ -166,16 +207,40 @@ public:
     double out[SLOTS_IO]   = {};
     double lfo[LFOS]       = {};
 
-    // Configurable table-index scale (default 256.0 = 1:1 with y * 256; tunable during bring-up if needed)
+    // Configurable table-index scale (default 256.0 = 1:1 with y * 256)
     double idxScale = 256.0;
 
     // Diagnostics
     uint64_t passCount = 0;
     uint32_t maxTableAddr = 0;
 
-    Yss236Core() : ram(RAM_WORDS, 0.0) {
+    Yss236Core() {
         decodeAll();
         reset();
+    }
+
+    void setMaskRom(std::shared_ptr<const MaskRomTable> rom) {
+        maskRom = std::move(rom);
+        ram.clear();
+        ram.shrink_to_fit();
+        hasMutableRam = false;
+        progDirty_ = true;
+        jit_.invalidate();
+    }
+
+    void ensureMutableRam() {
+        if (ram.size() != RAM_WORDS) {
+            ram.assign(RAM_WORDS, 0.0);
+            if (maskRom) {
+                for (int i = 0; i < MASK_ROM_WORDS; ++i)
+                    ram[size_t(i)] = double((*maskRom)[size_t(i)]);
+            }
+        }
+        if (!hasMutableRam) {
+            hasMutableRam = true;
+            progDirty_ = true;
+            jit_.invalidate();
+        }
     }
 
     static void decodeOp(const uint16_t* w, Op& o) {
@@ -236,6 +301,7 @@ public:
         Op& o = ops[st];
         decodeOp(prog[st], o);
         FastOp& fo = fastOps[st];
+        AuxOp& ao = auxOps[st];
         const bool xferPhase = (st >= XFER_FROM);
         const bool isMemRead = xferPhase && (o.memop == 2 || o.memop == 3 || o.memop == 4 || o.memop == 6);
         const bool isMemWrite = xferPhase && (o.memop == 1);
@@ -247,29 +313,31 @@ public:
         if (o.sout) fl |= F_SOUT;
         if (o.dr && o.rcopy && o.mmode >= 2) fl |= F_RCOPY;
         if (o.tw) fl |= F_TW_ALU;
+        if (!o.tw && o.tn) fl |= F_TW_COEF;
         if (o.idxw || o.idxw2) fl |= F_IDX;
         if (o.wdata && !o.idxw) fl |= F_WDATA;
         if (o.mmode == 0) fl |= F_CLS0;
         if (o.clamp == 3) fl |= F_CLAMP3;
 
-        fo.dmSink = kMSink;
+        fo.dmSink = uint8_t(kMSink);
         fo.dmSrcOff = kZeroOff;
         if (o.dm != 0) {
             switch (o.msrc) {
                 case M_SERIAL:
                 case M_SERIAL2:
                 case M_EG:
-                    fo.dmSink = uint16_t(kMOff + o.dm);
+                    fo.dmSink = uint8_t(kMOff + o.dm);
                     fo.dmSrcOff = uint16_t(kIoOff + o.msrc * SLOTS_IO + page);
                     fl |= F_DM_PRE_IO;
                     break;
                 case M_LFO:
-                    fo.dmSink = uint16_t(kMOff + o.dm);
+                    fo.dmSink = uint8_t(kMOff + o.dm);
                     fo.dmSrcOff = uint16_t(kLfoOff + page);
                     fl |= F_DM_PRE_IO;
                     break;
                 case M_CAPTURE:
                 case M_CAPTURE2:
+                    fo.dmSink = uint8_t(kMOff + o.dm);
                     fl |= F_CAPTURE;
                     break;
                 case M_PREVIOUS:
@@ -280,7 +348,7 @@ public:
                     if (o.mmode == 1) en = (o.dwr || !o.dr);
                     else if (o.mmode >= 2) en = (!(o.m2m && o.asel == A_NONE) || o.dm != o.sm);
                     if (en) {
-                        fo.dmSink = uint16_t(kMOff + o.dm);
+                        fo.dmSink = uint8_t(kMOff + o.dm);
                         fo.dmSrcOff = kClipAccOff;
                         fl |= F_DM_POST_R;
                     }
@@ -289,7 +357,7 @@ public:
                 default: break;
             }
         }
-        fo.tSink = (!o.tw && o.tn) ? uint8_t(kTOff + o.tn) : uint8_t(kTSink);
+        fo.tSink = o.tw ? uint8_t(kTOff + o.tn) : (o.tn ? uint8_t(kTOff + o.tn) : uint8_t(kTSink));
         fo.sr = o.sr;
         fo.smShift = uint8_t((o.sm & 0x3Fu) | ((o.shift & 3u) << 6));
         fo.drSink = o.dr ? o.dr : uint8_t(kRSink);
@@ -322,9 +390,33 @@ public:
         }
         fo.flags = fl;
         fo.pack = uint8_t(aScaleIdx | ((o.clamp & 3u) << 3) | ((o.cmp & 1u) << 5) | (isCls23 << 6));
+
+        uint8_t mf = 0;
+        if (o.memop & 4u) mf |= MFL_OLDER;
+        if (o.idxa)       mf |= MFL_IDXA;
+        if (o.wrap12)     mf |= MFL_WRAP12;
+        if (o.idxb)       mf |= MFL_IDXB;
+        if (o.tbl)        mf |= MFL_TBL;
+        ao.memFlags = mf;
+        ao.capMode  = (o.msrc == M_CAPTURE2) ? 17u : 18u;
+
+        const uint8_t cskipEnc = (o.cskip == 1) ? 1u : ((o.cskip == 4) ? 2u : ((o.cskip == 6) ? 3u : 0u));
+        ao.twIdx = uint8_t((o.tfrac ? TWI_TFRAC : 0u)
+                         | (o.idxw2 ? TWI_IDXW2 : 0u)
+                         | (o.idxw  ? TWI_IDXW  : 0u)
+                         | (o.wdata ? TWI_WDATA : 0u)
+                         | (o.cskipAlu ? TWI_CSKIPALU : 0u)
+                         | (o.gate  ? TWI_GATE  : 0u)
+                         | (cskipEnc << 6));
+        ao.target = o.target;
+
+        progDirty_ = true;
+        jit_.invalidate();
     }
+
     void decodeAll() {
         for (int st = 0; st < STEPS; ++st) decode(st);
+        finalizeProgram();
     }
 
     void reset(bool keepRam = false) {
@@ -337,7 +429,15 @@ public:
         bank_[kLoadKOff] = LOADK;
         for (int st = 0; st < STEPS; ++st) bank_[kCoefOff + st] = s16(coef[st]);
         for (int s = 0; s < SLOTS; ++s) slotOff_[s] = (uint32_t(slot[s][0] & 0x1ff) << 9) | (slot[s][1] & 0x1ff);
-        if (!keepRam) std::fill(ram.begin(), ram.end(), 0.0);
+        if (!keepRam) {
+            maskRom.reset();
+            ram.clear();
+            if (hasMutableRam) {
+                hasMutableRam = false;
+                progDirty_ = true;
+                jit_.invalidate();
+            }
+        }
 
         acc = x = px = src = psrc = wlatch = idx = idxB = 0.0;
         hasx = true;
@@ -349,17 +449,15 @@ public:
         m_skipAlu = 0;
         m_flag = 0;
         m_ovf = false;
-        for (auto& q : m_rq) q.reg = -1;
-        for (auto& q : m_dq) q.reg = -1;
-        for (auto& q : m_tq) q.reg = -1;
         for (int i = 0; i < 4; ++i) {
-            m_rqB[i] = { kRSink, 0.0 };
-            m_dqB[i] = { kMSink, 0.0 };
-            m_tqB[i] = { kTSink, 0.0 };
+            m_rqB[i]  = { kRSink, 0.0 };
+            m_dqB[i]  = { kMSink, 0.0 };
+            m_tqB[i]  = { kTSink, 0.0 };
+            m_iqB[i]  = { kRSink, 0.0 };
+            m_ibqB[i] = { kRSink, 0.0 };
         }
-        m_iqn = 0;
-        m_iqBn = 0;
-        m_nhist = 0;
+        std::fill(std::begin(m_ramRing), std::end(m_ramRing), 0.0);
+        std::fill(std::begin(m_ramRingSt), std::end(m_ramRingSt), -100);
         std::memset(in, 0, sizeof(in));
         std::memset(out, 0, sizeof(out));
         std::memset(lfo, 0, sizeof(lfo));
@@ -370,86 +468,174 @@ public:
         return slotOff_[s & 0x7f];
     }
 
+    static void passDual(Yss236Core& c0, Yss236Core& c1) {
+#if defined(__x86_64__) || defined(_M_X64)
+        if (c0.progDirty_) c0.finalizeProgram();
+        if (c1.progDirty_) c1.finalizeProgram();
+        if (c0.jitEnabled && c1.jitEnabled
+            && c0.dualJitEnabled && c1.dualJitEnabled
+            && !c0.hasMutableRam && !c1.hasMutableRam
+            && c0.maskRom.get() == c1.maskRom.get()
+            && (((c0.n | c1.n) & 3) == 0)
+            && c0.jit_.canRunDualWith(c1.jit_)) {
+            c0.m_skip = 0; c0.m_skipAlu = 0;
+            c1.m_skip = 0; c1.m_skipAlu = 0;
+            std::memcpy(c0.bank_ + kIoOff,  c0.in,  sizeof(c0.in));
+            std::memcpy(c0.bank_ + kLfoOff, c0.lfo, sizeof(c0.lfo));
+            std::memcpy(c1.bank_ + kIoOff,  c1.in,  sizeof(c1.in));
+            std::memcpy(c1.bank_ + kLfoOff, c1.lfo, sizeof(c1.lfo));
+            c0.bank_[kIdxOff] = c0.idx; c0.bank_[kIdxBOff] = c0.idxB;
+            c1.bank_[kIdxOff] = c1.idx; c1.bank_[kIdxBOff] = c1.idxB;
+
+            const void* memBase = static_cast<const void*>((c0.maskRom ? *c0.maskRom : zeroMaskRom()).data());
+            c0.jit_.runDual(c0, c1, memBase);
+
+            c0.n += STEPS; c0.idx = c0.bank_[kIdxOff]; c0.idxB = c0.bank_[kIdxBOff]; c0.acc = c0.bank_[kAccOff];
+            c0.ptr = (c0.ptr - 1) & (RAM_WORDS - 1); ++c0.passCount;
+            c1.n += STEPS; c1.idx = c1.bank_[kIdxOff]; c1.idxB = c1.bank_[kIdxBOff]; c1.acc = c1.bank_[kAccOff];
+            c1.ptr = (c1.ptr - 1) & (RAM_WORDS - 1); ++c1.passCount;
+            return;
+        }
+#endif
+        c0.pass();
+        c1.pass();
+    }
+
     void pass() {
+        if (progDirty_)
+            finalizeProgram();
+
         m_skip = 0;
         m_skipAlu = 0;
         double* const __restrict bk = bank_;
-        const FastOp* const __restrict fops = fastOps;
-        const Op* const __restrict opArr = ops;
-        const double* const __restrict ramPtr = ram.data();
         std::memcpy(bk + kIoOff, in, sizeof(in));
         std::memcpy(bk + kLfoOff, lfo, sizeof(lfo));
-        BankPend rq[4] = { m_rqB[0], m_rqB[1], m_rqB[2], m_rqB[3] };
-        BankPend dq[4] = { m_dqB[0], m_dqB[1], m_dqB[2], m_dqB[3] };
-        BankPend tq[4] = { m_tqB[0], m_tqB[1], m_tqB[2], m_tqB[3] };
+        bk[kIdxOff]  = idx;
+        bk[kIdxBOff] = idxB;
+
+#if defined(__x86_64__) || defined(_M_X64)
+        if (jitEnabled && jit_.isReady() && ((n & 3) == 0)) {
+            const void* memBase = hasMutableRam
+                ? static_cast<const void*>(ram.data())
+                : static_cast<const void*>((maskRom ? *maskRom : zeroMaskRom()).data());
+            jit_.run(*this, memBase);
+            n += STEPS;
+            idx  = bk[kIdxOff];
+            idxB = bk[kIdxBOff];
+            acc  = bk[kAccOff];
+            ptr  = (ptr - 1) & (RAM_WORDS - 1);
+            ++passCount;
+            return;
+        }
+#endif
+
+        if (hasDmPrev_) {
+            std::fill(std::begin(m_ramRingSt), std::end(m_ramRingSt), -100);
+            for (int st = 0; st < STEPS; ++st) {
+                const uint32_t cSlot = uint32_t(++n) & 3u;
+                bk[m_rqB[cSlot].reg]  = m_rqB[cSlot].v;  m_rqB[cSlot].reg  = kRSink;
+                bk[m_dqB[cSlot].reg]  = m_dqB[cSlot].v;  m_dqB[cSlot].reg  = kMSink;
+                bk[m_tqB[cSlot].reg]  = m_tqB[cSlot].v;  m_tqB[cSlot].reg  = kTSink;
+                bk[m_iqB[cSlot].reg]  = m_iqB[cSlot].v;  m_iqB[cSlot].reg  = kRSink;
+                bk[m_ibqB[cSlot].reg] = m_ibqB[cSlot].v; m_ibqB[cSlot].reg = kRSink;
+                if (st < m_skip) continue;
+                stepSlow(st);
+            }
+            idx  = bk[kIdxOff];
+            idxB = bk[kIdxBOff];
+            acc  = bk[kAccOff];
+            ptr  = (ptr - 1) & (RAM_WORDS - 1);
+            ++passCount;
+            return;
+        }
+
+        const bool trackRingSt = hasSkip_ || hasSuperSlow_;
+        if (trackRingSt)
+            std::fill(std::begin(m_ramRingSt), std::end(m_ramRingSt), -100);
+
+        const FastOp* const __restrict fops = fastOps;
+        const AuxOp*  const __restrict aops = auxOps;
+        const float*  const __restrict romPtr = (maskRom ? *maskRom : zeroMaskRom()).data();
+        const double* __restrict ramPtr = hasMutableRam ? ram.data() : nullptr;
+
+        BankPend rq[4]  = { m_rqB[0],  m_rqB[1],  m_rqB[2],  m_rqB[3] };
+        BankPend dq[4]  = { m_dqB[0],  m_dqB[1],  m_dqB[2],  m_dqB[3] };
+        BankPend tq[4]  = { m_tqB[0],  m_tqB[1],  m_tqB[2],  m_tqB[3] };
+        BankPend iq[4]  = { m_iqB[0],  m_iqB[1],  m_iqB[2],  m_iqB[3] };
+        BankPend ibq[4] = { m_ibqB[0], m_ibqB[1], m_ibqB[2], m_ibqB[3] };
+        double* const __restrict ramRing = m_ramRing;
+
         int64_t ln = n;
-        double lx = x, lpx = px, lsrc = src, lpsrc = psrc;
+        double lx = x, lpx = px;
         bool lhasx = hasx, lhaspx = haspx;
-        int32_t lnhist = 0;
         int32_t lskip = 0, lskipAlu = 0;
         const int32_t lptr = ptr;
 
         for (int st = 0; st < STEPS; ++st) {
             const uint32_t cSlot = uint32_t(++ln) & 3u;
-            bk[rq[cSlot].reg] = rq[cSlot].v; rq[cSlot].reg = kRSink;
-            bk[dq[cSlot].reg] = dq[cSlot].v; dq[cSlot].reg = kMSink;
-            bk[tq[cSlot].reg] = tq[cSlot].v; tq[cSlot].reg = kTSink;
+            bk[rq[cSlot].reg]  = rq[cSlot].v;  rq[cSlot].reg  = kRSink;
+            bk[dq[cSlot].reg]  = dq[cSlot].v;  dq[cSlot].reg  = kMSink;
+            bk[tq[cSlot].reg]  = tq[cSlot].v;  tq[cSlot].reg  = kTSink;
+            bk[iq[cSlot].reg]  = iq[cSlot].v;  iq[cSlot].reg  = kRSink;
+            bk[ibq[cSlot].reg] = ibq[cSlot].v; ibq[cSlot].reg = kRSink;
             if (st < lskip) continue;
 
             const FastOp& fo = fops[st];
             const uint16_t fl = fo.flags;
+            const uint32_t qSlot = (cSlot + LAT) & 3u;
+
             if ((fl & F_CTL) != 0) {
-                const uint32_t qSlot = (cSlot + LAT) & 3u;
-                tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
-                const Op& o = opArr[st];
-                if (o.cskipAlu) {
-                    if (!m_ovf) lskipAlu = (st & 0x100) | o.target;
+                if (fl & F_TW_COEF)
+                    tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
+                const AuxOp& ao = aops[st];
+                if (ao.twIdx & TWI_CSKIPALU) {
+                    if (!m_ovf) lskipAlu = (st & 0x100) | int(ao.target);
                 } else {
-                    const bool run = !o.gate && (o.cskip == 6 ? m_flag > 0 : (o.cskip == 4 && m_flag < 0));
-                    if (!run) lskip = (st & 0x100) | o.target;
+                    const uint8_t cs = ao.twIdx >> 6;
+                    const bool run = !(ao.twIdx & TWI_GATE)
+                                  && (cs == 3u ? m_flag > 0 : (cs == 2u && m_flag < 0));
+                    if (!run) lskip = (st & 0x100) | int(ao.target);
                 }
                 continue;
             }
-            if ((fl & F_SUPER_SLOW) == 0 && st >= lskipAlu) {
-                const uint32_t qSlot = (cSlot + LAT) & 3u;
-                if (fl & (F_MEM_READ | F_CAPTURE | F_SOUT)) {
+
+            if ((fl & F_SUPER_SLOW) == 0) {
+                if (fl & (F_MEM_READ | F_DM_PRE_IO | F_CAPTURE | F_SOUT)) {
                     if (fl & F_MEM_READ) {
-                        const Op& o = opArr[st];
-                        int idxOff = (o.memop & 4) ? 1 : 0;
-                        if (o.idxa) {
-                            n = ln;
-                            int ia = curIdx();
-                            idxOff += o.wrap12 ? (ia & 0x0FFF) : ia;
-                        } else if (o.idxb) {
-                            n = ln;
-                            idxOff += curIdxB();
+                        const uint8_t mf = aops[st].memFlags;
+                        int idxOff = (mf & MFL_OLDER) ? 1 : 0;
+                        if (mf & MFL_IDXA) {
+                            const int ia = int(bk[kIdxOff]);
+                            idxOff += (mf & MFL_WRAP12) ? (ia & 0x0FFF) : ia;
+                        } else if (mf & MFL_IDXB) {
+                            idxOff += int(bk[kIdxBOff]);
                         }
                         uint32_t base = slotOff_[st >> 2] + uint32_t(idxOff);
-                        if (!o.tbl) base += uint32_t(lptr);
-                        m_hist[lnhist++] = { st, ramPtr[base & (RAM_WORDS - 1)] };
+                        if (!(mf & MFL_TBL)) base += uint32_t(lptr);
+                        const uint32_t a = base & (RAM_WORDS - 1);
+                        const double mv = (ramPtr != nullptr)
+                            ? ramPtr[a]
+                            : ((a < MASK_ROM_WORDS) ? double(romPtr[a]) : 0.0);
+                        ramRing[st & 15] = mv;
+                        if (trackRingSt) m_ramRingSt[st & 15] = st;
                     }
-                    if (fl & F_CAPTURE) {
-                        const uint16_t dst = uint16_t(kMOff + opArr[st].dm);
-                        double cv = bk[dst];
-                        for (int i = lnhist; i-- > 0;) {
-                            const int hst = m_hist[i].st;
-                            if (hst <= st - 12) break;
-                            if (hst <= st - CAPMIN) { cv = m_hist[i].v; break; }
-                        }
-                        if (opArr[st].msrc == M_CAPTURE2) cv = noiseWord();
-                        dq[qSlot] = { dst, cv };
+                    if (fl & F_DM_PRE_IO) {
+                        dq[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
+                    } else if (fl & F_CAPTURE) {
+                        const uint8_t cm = aops[st].capMode;
+                        const double cv = (cm < 16u) ? ramRing[cm]
+                                        : ((cm == 17u) ? noiseWord()
+                                        : ((cm == 16u) ? bk[fo.dmSink] : captured(bk[fo.dmSink], st)));
+                        dq[qSlot] = { fo.dmSink, cv };
                     }
                     if (fl & F_SOUT) {
                         out[(st >> 5) & 15] = bk[kMOff + (fo.smShift & 0x3Fu)];
                     }
                 }
 
-                const uint8_t sm = fo.smShift & 0x3Fu;
-                const uint8_t pk = fo.pack;
-                const double xv = bk[fo.sr];
-                lpx = lx; lhaspx = lhasx; lx = xv; lhasx = (fo.sr != 0);
-                lpsrc = lsrc; lsrc = bk[kMOff + sm];
+                if (st < lskipAlu) continue;
 
+                const uint8_t pk = fo.pack;
                 const double yRaw = (bk[fo.gOff] * bk[fo.m2Off] + bk[fo.aOff] * kAScale[pk & 7u]) * RSCALE[fo.smShift >> 6];
                 const uint8_t cl = (pk >> 3) & 3u;
                 double ym = yRaw < kClipHi[cl != 0] ? yRaw : kClipHi[cl != 0];
@@ -469,30 +655,41 @@ public:
                             ? yRaw : (aa - (2.0 * ACC) * fastFloor(aa * (1.0 / (2.0 * ACC))) - ACC);
                     }
                 }
-                rq[qSlot] = { fo.drSink, (fl & F_RCOPY) ? (lhaspx ? lpx : xv) : ym };
-                bk[kAccOff] = yAcc;
-                tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
 
-                if (fl & (F_DM_PRE_IO | F_DM_POST_R | F_TW_ALU | F_IDX)) {
-                    if (fl & (F_DM_PRE_IO | F_DM_POST_R)) {
-                        if (fl & F_DM_POST_R) bk[kClipAccOff] = ym;
-                        dq[qSlot] = { fo.dmSink, bk[fo.dmSrcOff] };
+                if (fl & (F_RCOPY | F_SAVE_X)) {
+                    const double xv = bk[fo.sr];
+                    lpx = lx; lhaspx = lhasx; lx = xv; lhasx = (fo.sr != 0);
+                    if (fo.drSink != kRSink)
+                        rq[qSlot] = { fo.drSink, (fl & F_RCOPY) ? (lhaspx ? lpx : xv) : ym };
+                } else if (fo.drSink != kRSink) {
+                    rq[qSlot] = { fo.drSink, ym };
+                }
+                bk[kAccOff] = yAcc;
+
+                if (fl & (F_DM_POST_R | F_TW_ALU | F_TW_COEF | F_IDX)) {
+                    if (fl & F_DM_POST_R) {
+                        bk[kClipAccOff] = ym;
+                        dq[qSlot] = { fo.dmSink, ym };
                     }
                     if (fl & F_TW_ALU) {
-                        const Op& o = opArr[st];
-                        const double w = (o.tfrac && o.idxw2) ? (ym * 16.0) : (ym * 256.0);
-                        const double tv = o.tfrac ? (w - fastFloor(w))
-                                                  : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
-                        tq[qSlot] = { uint16_t(kTOff + o.tn), tv };
+                        const uint8_t ti = aops[st].twIdx;
+                        const double w = ((ti & (TWI_TFRAC | TWI_IDXW2)) == (TWI_TFRAC | TWI_IDXW2))
+                            ? (ym * 16.0) : (ym * 256.0);
+                        const double tv = (ti & TWI_TFRAC)
+                            ? (w - fastFloor(w))
+                            : clip2(w, -32768.0, 32767.0) * (1.0 / 32768.0);
+                        tq[qSlot] = { fo.tSink, tv };
+                    } else if (fl & F_TW_COEF) {
+                        tq[qSlot] = { fo.tSink, bk[kCoefOff + st] };
                     }
                     if (fl & F_IDX) {
-                        n = ln;
-                        const Op& o = opArr[st];
-                        if (o.idxw) {
-                            if (o.wdata) queueIB(fastFloor(yAcc * idxScale));
-                            else         queueI(fastFloor(yAcc * idxScale));
+                        const uint8_t ti = aops[st].twIdx;
+                        if (ti & TWI_IDXW) {
+                            const double iv = fastFloor(yAcc * idxScale);
+                            if (ti & TWI_WDATA) ibq[qSlot] = { kIdxBOff, iv };
+                            else                iq[qSlot]  = { kIdxOff, iv };
                         } else {
-                            queueI(fastFloor(ym * 16.0));
+                            iq[qSlot] = { kIdxOff, fastFloor(ym * 16.0) };
                         }
                     }
                 }
@@ -502,20 +699,33 @@ public:
                 }
                 continue;
             }
-            for (int i = 0; i < 4; ++i) { m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i]; }
-            n = ln; x = lx; px = lpx; src = lsrc; psrc = lpsrc; hasx = lhasx; haspx = lhaspx; m_nhist = lnhist;
+
+            for (int i = 0; i < 4; ++i) {
+                m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i];
+                m_iqB[i] = iq[i]; m_ibqB[i] = ibq[i];
+            }
+            n = ln; x = lx; px = lpx; hasx = lhasx; haspx = lhaspx;
             m_skip = lskip; m_skipAlu = lskipAlu;
             stepSlow(st);
-            for (int i = 0; i < 4; ++i) { rq[i] = m_rqB[i]; dq[i] = m_dqB[i]; tq[i] = m_tqB[i]; }
-            lx = x; lpx = px; lsrc = src; lpsrc = psrc; lhasx = hasx; lhaspx = haspx; lnhist = m_nhist;
+            ramPtr = hasMutableRam ? ram.data() : nullptr;
+            for (int i = 0; i < 4; ++i) {
+                rq[i] = m_rqB[i]; dq[i] = m_dqB[i]; tq[i] = m_tqB[i];
+                iq[i] = m_iqB[i]; ibq[i] = m_ibqB[i];
+            }
+            lx = x; lpx = px; lhasx = hasx; lhaspx = haspx;
             lskip = m_skip; lskipAlu = m_skipAlu;
         }
-        for (int i = 0; i < 4; ++i) { m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i]; }
+
+        for (int i = 0; i < 4; ++i) {
+            m_rqB[i] = rq[i]; m_dqB[i] = dq[i]; m_tqB[i] = tq[i];
+            m_iqB[i] = iq[i]; m_ibqB[i] = ibq[i];
+        }
         m_skip = lskip; m_skipAlu = lskipAlu;
-        n = ln; x = lx; px = lpx; src = lsrc; psrc = lpsrc; hasx = lhasx; haspx = lhaspx;
-        acc = bk[kAccOff];
-        m_nhist = 0;
-        ptr = (ptr - 1) & (RAM_WORDS - 1);
+        n = ln; x = lx; px = lpx; hasx = lhasx; haspx = lhaspx;
+        idx  = bk[kIdxOff];
+        idxB = bk[kIdxBOff];
+        acc  = bk[kAccOff];
+        ptr  = (ptr - 1) & (RAM_WORDS - 1);
         ++passCount;
     }
 
@@ -537,37 +747,103 @@ public:
         return fastFloor(std::clamp(v / 4.0, -8.0, 8.0) * 16384.0) / 16384.0;
     }
 
-    struct Pend { int32_t reg = -1; double v = 0.0; };
-    struct Xfer { int32_t st = 0;   double v = 0.0; };
-
-    Pend    m_rq[4] = {};
-    Pend    m_dq[4] = {};
-    Pend    m_tq[4] = {};
-    BankPend m_rqB[4] = {};
-    BankPend m_dqB[4] = {};
-    BankPend m_tqB[4] = {};
-    Xfer    m_hist[STEPS] = {};
-    int32_t m_nhist = 0;
-    int32_t m_skip    = 0;
-    int32_t m_skipAlu = 0;
-    int32_t m_flag    = 0;
-    bool    m_ovf     = false;
-    int32_t m_iqn   = 0;
-    int64_t m_iq_at[4] = {};
-    double  m_iq_v[4]  = {};
-    int32_t m_iqBn  = 0;
-    int64_t m_iqB_at[4] = {};
-    double  m_iqB_v[4]  = {};
+    BankPend m_rqB[4]  = {};
+    BankPend m_dqB[4]  = {};
+    BankPend m_tqB[4]  = {};
+    BankPend m_iqB[4]  = {};
+    BankPend m_ibqB[4] = {};
+    double   m_ramRing[16]   = {};
+    int32_t  m_ramRingSt[16] = {};
+    int32_t  m_skip    = 0;
+    int32_t  m_skipAlu = 0;
+    int32_t  m_flag    = 0;
+    bool     m_ovf     = false;
 
 private:
+    Yss236JitX64 jit_;
+    bool progDirty_    = true;
+    bool hasSkip_      = false;
+    bool hasSuperSlow_ = false;
+    bool hasDmPrev_    = false;
+
+    static const MaskRomTable& zeroMaskRom() noexcept {
+        static const MaskRomTable kZero{};
+        return kZero;
+    }
+
+    void finalizeProgram() noexcept {
+        hasSkip_      = false;
+        hasSuperSlow_ = false;
+        hasDmPrev_    = false;
+        std::array<bool, STEPS> canSkipAlu{};
+
+        for (int st = 0; st < STEPS; ++st) {
+            const uint16_t fl = fastOps[st].flags & ~uint16_t(F_SAVE_X);
+            fastOps[st].flags = fl;
+            const Op& o = ops[st];
+            if (o.gate || o.cskip)
+                hasSkip_ = true;
+            if ((fl & F_CTL) == 0 && (fl & F_SUPER_SLOW) != 0)
+                hasSuperSlow_ = true;
+            if ((fl & F_CTL) == 0 && (fl & F_DM_PREV) != 0)
+                hasDmPrev_ = true;
+            if ((fl & F_CTL) != 0 && o.cskipAlu) {
+                const int end = std::min<int>(STEPS, (st & 0x100) | int(o.target));
+                for (int s = st + 1; s < end; ++s)
+                    canSkipAlu[size_t(s)] = true;
+            }
+        }
+
+        for (int st = 0; st < STEPS; ++st) {
+            const uint16_t fl = fastOps[st].flags;
+            if ((fl & F_CTL) != 0 || (fl & F_CAPTURE) == 0) continue;
+            if (ops[st].msrc == M_CAPTURE2) {
+                auxOps[st].capMode = 17u;
+                continue;
+            }
+            if (hasSkip_ || hasSuperSlow_) {
+                auxOps[st].capMode = 18u;
+                continue;
+            }
+            uint8_t cm = 16u;
+            for (int d = CAPMIN; d <= 11; ++d) {
+                const int rSt = st - d;
+                if (rSt < 0) break;
+                const uint16_t rFl = fastOps[rSt].flags;
+                if ((rFl & F_CTL) == 0 && (rFl & F_MEM_READ) != 0) {
+                    cm = uint8_t(rSt & 15);
+                    break;
+                }
+            }
+            auxOps[st].capMode = cm;
+        }
+
+        std::array<bool, STEPS> xLiveIn{};
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int s = STEPS - 1; s >= 0; --s) {
+                const uint16_t fl = fastOps[s].flags;
+                const bool isCtl = (fl & F_CTL) != 0;
+                const bool usesPrevX = !isCtl && ((fl & F_RCOPY) != 0 || (fl & F_SUPER_SLOW) != 0);
+                const bool mayPass = isCtl || canSkipAlu[size_t(s)] || hasSkip_;
+                xLiveIn[size_t(s)] = usesPrevX || (mayPass && xLiveIn[size_t((s + 1) & (STEPS - 1))]);
+            }
+        }
+        for (int st = 0; st < STEPS; ++st) {
+            if ((fastOps[st].flags & F_CTL) == 0
+                && (hasSuperSlow_ || xLiveIn[size_t((st + 1) & (STEPS - 1))])) {
+                fastOps[st].flags |= F_SAVE_X;
+            }
+        }
+
+        progDirty_ = false;
+#if defined(__x86_64__) || defined(_M_X64)
+        if (!hasSkip_ && !hasSuperSlow_ && !jit_.isReady() && !jit_.wasAttempted())
+            (void)jit_.compile(*this);
+#endif
+    }
+
     static inline double fastFloor(double v) { if (std::fabs(v) < 4503599627370496.0) { double t = double(int64_t(v)); return t > v ? t - 1.0 : t; } return v; }
     static inline double s16(uint16_t k) { return double(int16_t(k)) * (1.0 / 32768.0); }
-
-    static inline double pymod(double a, double mod) {
-        double v = std::fmod(a, mod);
-        if (v != 0.0 && ((mod < 0.0) != (v < 0.0))) v += mod;
-        return v;
-    }
 
     static inline double clip2(double v, double lo, double hi) {
         double m = v < hi ? v : hi;
@@ -594,11 +870,24 @@ private:
     }
 
     inline uint32_t addr(int s, int older, bool tbl) const {
-        if (tbl) {
-            uint32_t a = uint32_t(int32_t(slotOffset(s)) + older) & (RAM_WORDS - 1);
-            return a;
-        }
+        if (tbl)
+            return uint32_t(int32_t(slotOffset(s)) + older) & (RAM_WORDS - 1);
         return uint32_t(ptr + int32_t(slotOffset(s)) + older) & (RAM_WORDS - 1);
+    }
+
+    inline double readMem(uint32_t a) const noexcept {
+        const uint32_t idxw = a & (RAM_WORDS - 1);
+        if (hasMutableRam)
+            return ram[idxw];
+        if (maskRom && idxw < MASK_ROM_WORDS)
+            return double((*maskRom)[idxw]);
+        return 0.0;
+    }
+
+    inline void writeMem(uint32_t a, double v) {
+        if (!hasMutableRam)
+            ensureMutableRam();
+        ram[a & (RAM_WORDS - 1)] = v;
     }
 
     // The AN1x microcode reads its noise generator through M_CAPTURE2, once for each voice, and scales it by the
@@ -608,63 +897,23 @@ private:
         return double(int16_t(noise_ >> 16)) * (SAT / 32768.0);
     }
 
-    inline double captured(double old, int st) const {
-        for (int i = m_nhist; i-- > 0;) {
-            if (m_hist[i].st <= st - 12) break;
-            if (m_hist[i].st <= st - CAPMIN) return m_hist[i].v;
+    inline double captured(double old, int st) const noexcept {
+        for (int d = CAPMIN; d <= 11; ++d) {
+            const int hst = st - d;
+            if (hst < 0) break;
+            if (m_ramRingSt[hst & 15] == hst)
+                return m_ramRing[hst & 15];
         }
         return old;
     }
 
-    inline void pushHist(int st, double v) {
-        if (m_nhist < STEPS) m_hist[m_nhist++] = { st, v };
-    }
-
-    inline void queueR(int reg, double v) { m_rqB[(n + LAT) & 3]  = { reg > 0 ? uint16_t(kROff + reg) : uint16_t(kRSink), v }; }
-    inline void queueD(int cel, double v) { m_dqB[(n + DLAT) & 3] = { uint16_t(kMOff + cel), v }; }
-    inline void queueT(int reg, double v) { m_tqB[(n + LAT) & 3]  = { uint16_t(kTOff + reg), v }; }
-
-    inline int curIdx() {
-        if (m_iqn) {
-            int k = 0;
-            while (k < m_iqn && m_iq_at[k] <= n) idx = m_iq_v[k++];
-            for (int j = k; j < m_iqn; ++j) {
-                m_iq_at[j - k] = m_iq_at[j];
-                m_iq_v[j - k]  = m_iq_v[j];
-            }
-            m_iqn -= k;
-        }
-        return int(idx);
-    }
-
-    inline void queueI(double v) {
-        curIdx();
-        if (m_iqn < 4) {
-            m_iq_at[m_iqn] = n + LAT;
-            m_iq_v[m_iqn++] = v;
-        }
-    }
-
-    inline int curIdxB() {
-        if (m_iqBn) {
-            int k = 0;
-            while (k < m_iqBn && m_iqB_at[k] <= n) idxB = m_iqB_v[k++];
-            for (int j = k; j < m_iqBn; ++j) {
-                m_iqB_at[j - k] = m_iqB_at[j];
-                m_iqB_v[j - k]  = m_iqB_v[j];
-            }
-            m_iqBn -= k;
-        }
-        return int(idxB);
-    }
-
-    inline void queueIB(double v) {
-        curIdxB();
-        if (m_iqBn < 4) {
-            m_iqB_at[m_iqBn] = n + LAT;
-            m_iqB_v[m_iqBn++] = v;
-        }
-    }
+    inline void queueR(int reg, double v) { m_rqB[(n + LAT) & 3]  = { reg > 0 ? uint32_t(kROff + reg) : uint32_t(kRSink), v }; }
+    inline void queueD(int cel, double v) { m_dqB[(n + DLAT) & 3] = { uint32_t(kMOff + cel), v }; }
+    inline void queueT(int reg, double v) { m_tqB[(n + LAT) & 3]  = { uint32_t(kTOff + reg), v }; }
+    inline int  curIdx()  const noexcept { return int(bank_[kIdxOff]); }
+    inline int  curIdxB() const noexcept { return int(bank_[kIdxBOff]); }
+    inline void queueI(double v)  noexcept { m_iqB[(n + LAT) & 3]  = { kIdxOff, v }; }
+    inline void queueIB(double v) noexcept { m_ibqB[(n + LAT) & 3] = { kIdxBOff, v }; }
 
     inline void tWrite(const Op& o, int st, double y) {
         if (o.tw) {
@@ -736,7 +985,8 @@ private:
                 idxOff = curIdxB();
             }
             uint32_t a = addr(s, older + idxOff, o.tbl != 0);
-            pushHist(st, ram[a]);
+            m_ramRing[st & 15] = readMem(a);
+            m_ramRingSt[st & 15] = st;
         }
 
         // m cell moves from hardware sources
@@ -784,7 +1034,7 @@ private:
             if (o.msrc == M_RESULT && o.dm && (o.dwr || !o.dr)) {
                 queueD(o.dm, ym);
             }
-            if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, ym);
+            if ((fl & (F_TW_ALU | F_TW_COEF)) != 0) tWrite(o, st, ym);
             if (fl & F_IDX) {
                 if (o.idxw) {
                     if (o.wdata) queueIB(fastFloor(lacc * idxScale));
@@ -804,14 +1054,14 @@ private:
             if (fl & F_MEM_WRITE) {
                 double outv = clip(lacc, SAT);
                 if (haswl) { outv = wlatch; haswl = false; }
-                ram[addr(s, o.idxa ? curIdx() : 0, o.tbl != 0)] = outv;
+                writeMem(addr(s, o.idxa ? curIdx() : 0, o.tbl != 0), outv);
             }
             return;
         }
 
         if (cls == 0) {
             if ((fl & F_MEM_WRITE) && haswl) {
-                ram[addr(s, o.idxa ? curIdx() : 0, o.tbl != 0)] = wlatch;
+                writeMem(addr(s, o.idxa ? curIdx() : 0, o.tbl != 0), wlatch);
                 haswl = false;
             }
             if (o.alu) aluOnly(o);
@@ -848,7 +1098,7 @@ private:
             }
         }
 
-        if (fl & F_TW_ALU || fastOps[st].tSink != kTSink) tWrite(o, st, yMod);
+        if ((fl & (F_TW_ALU | F_TW_COEF)) != 0) tWrite(o, st, yMod);
         if (fl & F_IDX) {
             if (o.idxw) {
                 if (o.wdata) queueIB(fastFloor(y * idxScale));
@@ -873,7 +1123,7 @@ private:
                     outv = wlatch;
                     haswl = false;
                 }
-                ram[addr(s, o.idxa ? curIdx() : 0, o.tbl != 0)] = outv;
+                writeMem(addr(s, o.idxa ? curIdx() : 0, o.tbl != 0), outv);
             }
         }
     }

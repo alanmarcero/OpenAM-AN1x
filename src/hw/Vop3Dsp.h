@@ -75,6 +75,8 @@ public:
 
     // Reconstruct the AN1x 1 Mbit VOP3 Table Mask ROM directly from the big-endian AN1x v1.04
     // CPU ROM table copy at 0x0E496C (word-for-word identical over 0x0000..0x5020 + scaled clippers).
+    static std::shared_ptr<const Yss236Core::MaskRomTable> buildAn1xMaskRom(const uint8_t* cpuRom, size_t cpuRomSize);
+    void setMaskRom(std::shared_ptr<const Yss236Core::MaskRomTable> rom);
     bool loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize);
 
     // Host 16-bit register interface (reg = (busAddr & 0xFF) >> 1)
@@ -84,8 +86,9 @@ public:
     // IRQ line output to H8/3002 IRQ4
     bool isIrqPending() const { return (done_ & enable_) != 0; }
 
-    // Advance one 48 kHz sample (EGs + LFOs + 512-step microcode pass)
+    // Advance one 44.1 kHz sample (EGs + LFOs + 512-step microcode pass)
     void runSample();
+    static void runDualSample(Vop3Dsp& v0, Vop3Dsp& v1);
 
     // Accessors for diagnostics & UI metering
     const Eg& getEg(int i) const { return eg_[i & 15]; }
@@ -99,6 +102,7 @@ private:
     uint16_t select_ = 0;
     uint16_t lfoReg_[Yss236Core::LFOS][7] = {}; // regs 0x24..0x2A
     double   lfoDc_[Yss236Core::LFOS]     = {}; // smoothed DC/pitch target (in register units)
+    double   lfoSlewK_[Yss236Core::LFOS]  = {}; // cached 1.0 / (1.0 + slew * 0.5)
     uint32_t phase_[Yss236Core::LFOS]     = {};
     uint32_t rnd_ = 1;
     float    hold_[Yss236Core::LFOS]      = {};
@@ -110,6 +114,7 @@ private:
     bool     running_    = false;
     uint64_t writeCount_ = 0;
 
+    void  prepareSampleInputs();
     void  egWrite(int n, uint32_t reg, uint16_t val);
     float evalLfo(int n) const;
 };

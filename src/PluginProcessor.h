@@ -325,9 +325,10 @@ private:
     mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
     mutable suite::TripleBuffer<VoiceNameCache> voiceNamesBuf_;
     std::atomic<int> currentProgramAtomic_{ 0 };
-    uint64_t lastVoiceNamesHash_ = 0;
+    uint64_t lastVoiceNamesHash_ = ~uint64_t(0);
 
     juce::String loadedRomPath_;
+    char loadedRomFilename_[96]{};
     std::string loadedRomSha256_;
     uint32_t loadedRomCrc32_ = 0;
     char statusToastBuf_[128]{};

@@ -142,8 +142,11 @@ void MdspEffects::clearAudioState() {
     wahLp_[0] = wahLp_[1] = wahBp_[0] = wahBp_[1] = 0.0f;
     for (int c = 0; c < 2; ++c) { drvLp_[c][0] = drvLp_[c][1] = 0.0f; }
 
-    std::fill(dlyBufL_.begin(), dlyBufL_.end(), 0.0f);
-    std::fill(dlyBufR_.begin(), dlyBufR_.end(), 0.0f);
+    if (dlyDirtyCount_ > 0) {
+        std::fill(dlyBufL_.begin(), dlyBufL_.end(), 0.0f);
+        std::fill(dlyBufR_.begin(), dlyBufR_.end(), 0.0f);
+        dlyDirtyCount_ = 0;
+    }
     dlyWriteIdx_ = 0;
     dlyLpL_ = dlyLpR_ = 0.0f;
 
@@ -582,13 +585,15 @@ void MdspEffects::processSample(float dryL, float dryR, float& outL, float& outR
             dlyBufR_[size_t(dlyWriteIdx_)] = flushDenorm(sigR + dlyLpR_ * fbL);
         }
         dlyWriteIdx_ = (dlyWriteIdx_ + 1) & (int(dlyBufL_.size()) - 1);
+        dlyDirtyCount_ = int(dlyBufL_.size());
 
         dlyOutL = (dlyLpL_ + tapC) * lvl;
         dlyOutR = (dlyLpR_ + tapC) * lvl;
-    } else {
+    } else if (dlyDirtyCount_ > 0) {
         dlyBufL_[size_t(dlyWriteIdx_)] = 0.0f;
         dlyBufR_[size_t(dlyWriteIdx_)] = 0.0f;
         dlyWriteIdx_ = (dlyWriteIdx_ + 1) & (int(dlyBufL_.size()) - 1);
+        --dlyDirtyCount_;
     }
 
     // 3. Algorithmic Stereo Reverb (Hall 1..3 / Room 1..2 / Stage 1..2 / Plate); fxConnect==2 is r-off

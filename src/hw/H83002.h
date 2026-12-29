@@ -105,15 +105,19 @@ public:
 
     void reset();
     void setFastMemory(const uint8_t* rom, uint32_t romSize,
-                       uint8_t* ram, uint32_t ramBase, uint32_t ramSize) noexcept {
+                       uint8_t* ram, uint32_t ramBase, uint32_t ramSize,
+                       uint32_t ramWatchLimit = 0) noexcept {
         fastRom_ = rom;
         fastRomSize_ = romSize;
         fastRam_ = ram;
         fastRamBase_ = ramBase;
         fastRamSize_ = ramSize;
+        fastRamWatchLimit_ = ramWatchLimit;
     }
+    uint64_t getFastRamWatchWriteCount() const noexcept { return fastRamLowWriteGen_; }
     int  step(); // Execute one instruction (or take interrupt), return cycles consumed
     int  runCycles(int cycles); // Execute at least `cycles` ticks; returns actual cycles executed
+    bool batchPeripherals = true;
 
     // Feed an incoming MIDI byte into SCI1 RX FIFO
     void pushSci1RxByte(uint8_t byte);
@@ -163,6 +167,8 @@ private:
     uint8_t* fastRam_ = nullptr;
     uint32_t fastRamBase_ = 0;
     uint32_t fastRamSize_ = 0;
+    uint32_t fastRamWatchLimit_ = 0;
+    uint64_t fastRamLowWriteGen_ = 0;
 
     uint32_t er_[8] = {};
     uint32_t pc_ = 0;
@@ -196,12 +202,29 @@ private:
 
     // A/D converter conversion timer
     int32_t  adcDelay_ = 0;
+    int32_t  pendingPeriphCycles_ = 0;
+    int32_t  nextPeriphEventCycles_ = 0;
     bool     prevIrq4_ = false;
     bool     irq4Cached_ = false;
     bool     useCachedIrq4_ = false;
+    bool     irqMaybePending_ = true;
 
     inline bool readIrq4() const { return useCachedIrq4_ ? irq4Cached_ : bus_.isIrq4Asserted(); }
-    inline void refreshIrq4() { if (useCachedIrq4_) irq4Cached_ = bus_.isIrq4Asserted(); }
+    inline void refreshIrq4() {
+        if (useCachedIrq4_) {
+            const bool now = bus_.isIrq4Asserted();
+            if (now != irq4Cached_) {
+                irq4Cached_ = now;
+                irqMaybePending_ = true;
+                if ((sfr_[0xF4] & 0x10u) != 0 && now != prevIrq4_)
+                    nextPeriphEventCycles_ = 0;
+            } else if (now) {
+                irqMaybePending_ = true;
+            }
+        } else {
+            irqMaybePending_ = true;
+        }
+    }
 
     // Memory access routing (handles internal RAM & SFRs vs external bus)
     uint8_t  memRead8(uint32_t addr);
@@ -217,6 +240,8 @@ private:
     void     sfrWrite16(uint8_t off, uint16_t val);
 
     void     tickPeripherals(int cycles);
+    void     flushPeripherals();
+    void     updateNextPeriphEvent() noexcept;
     bool     checkInterrupts();
     void     takeInterrupt(int vec);
     bool     canAcceptPriority(int prio) const;
@@ -243,14 +268,15 @@ private:
     uint32_t getR32(int idx) const { return er_[idx & 7]; }
     void     setR32(int idx, uint32_t v) { er_[idx & 7] = v; }
 
-    uint16_t fetch16() {
+    inline uint16_t fetch16() {
         const uint32_t a = pc_ & 0x00FFFFFEu;
-        pc_ = (pc_ + 2) & 0x00FFFFFFu;
-        if (fastRomSize_ >= 2u && a <= fastRomSize_ - 2u) {
+        if (a + 1u < fastRomSize_) {
+            pc_ = a + 2u;
             uint16_t raw = 0;
             std::memcpy(&raw, fastRom_ + a, sizeof(raw));
             return OPENAN1X_BSWAP16(raw);
         }
+        pc_ = (pc_ + 2u) & 0x00FFFFFFu;
         return memRead16(a);
     }
     uint32_t fetch32() {

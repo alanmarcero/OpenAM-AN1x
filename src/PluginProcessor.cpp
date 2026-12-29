@@ -12,6 +12,17 @@
 #include <numeric>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <avrt.h>
+#endif
+
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
 #define OPENAM_CPU_PAUSE() _mm_pause()
@@ -325,6 +336,10 @@ OpenAN1xProcessor::OpenAN1xProcessor()
             while (wIdx < pool->workers.size()) {
                 pool->workers[wIdx] = std::thread([pool] {
                     juce::ScopedNoDenormals workerNoDenormals;
+#ifdef _WIN32
+                    DWORD mmcssTaskIdx = 0;
+                    const HANDLE mmcssHandle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTaskIdx);
+#endif
                     while (!pool->stopping.load(std::memory_order_acquire)) {
                         if (popAndRunBoardJob(*pool))
                             continue;
@@ -350,6 +365,10 @@ OpenAN1xProcessor::OpenAN1xProcessor()
                         lk.unlock();
                         while (popAndRunBoardJob(*pool)) {}
                     }
+#ifdef _WIN32
+                    if (mmcssHandle != nullptr)
+                        AvRevertMmThreadCharacteristics(mmcssHandle);
+#endif
                 });
                 ++wIdx;
             }
@@ -1049,13 +1068,19 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                     const bool voiceActive = std::any_of(vIdx.begin(), vIdx.end(), [&b](int v) noexcept {
                         return b->getVoiceLevel(v) > 1.0e-4f;
                     });
-                    if (heldCounts[idx] > 0 || chunkPeak > 1.0e-5f || voiceActive) {
+                    if (heldCounts[idx] > 0 || voiceActive) {
                         const double holdMs = b->hasFxTailEnabled() ? 1600.0 : 400.0;
                         const int holdSamples = std::max(1, static_cast<int>(std::lround(holdMs * sampleRate_ * 0.001)));
                         extraState_[idx].tailSamples = std::max(extraState_[idx].tailSamples, holdSamples);
                         return;
                     }
-                    extraState_[idx].tailSamples = std::max(0, extraState_[idx].tailSamples - slice);
+                    const int nextTail = std::max(0, extraState_[idx].tailSamples - slice);
+                    if (chunkPeak > 1.0e-5f) {
+                        const int decayHold = std::max(1, static_cast<int>(std::lround(0.064 * sampleRate_)));
+                        extraState_[idx].tailSamples = std::max(nextTail, decayHold);
+                        return;
+                    }
+                    extraState_[idx].tailSamples = nextTail;
                 });
             }
 
@@ -1534,6 +1559,7 @@ bool OpenAN1xProcessor::loadRomFromFile(const juce::File& file, bool persistPath
         editRotaryPos_ = 0;
         bundledVoiceActive_ = false;
         loadedRomPath_ = file.getFullPathName();
+        copyStr(loadedRomFilename_, file.getFileName().toRawUTF8());
         loadedRomSha256_ = sha;
         loadedRomCrc32_ = crc;
         if (persistPath) saveRomPathConfig(loadedRomPath_);
@@ -2152,8 +2178,7 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     } else {
         copyStr(s.currentVoiceName, "---");
     }
-    const auto romName = juce::File(loadedRomPath_).getFileName();
-    copyStr(s.romFilename, romName.toRawUTF8());
+    copyStr(s.romFilename, loadedRomFilename_);
     copyStr(s.statusToast, statusToastBuf_);
 
     s.ledScene1 = s.romLoaded && board_.isLedLit(openan1x::AN1xBoard::LedId::Scene1);
@@ -2207,23 +2232,9 @@ void OpenAN1xProcessor::refreshSnapshotLocked() {
     s.revLvl   = fx.revLvl;
 
     currentProgramAtomic_.store(s.currentVoice, std::memory_order_relaxed);
-    const auto& sram = board_.getSram();
-    uint64_t namesHash = s.romLoaded ? 14695981039346656037ULL : 1099511628211ULL;
-    size_t slotIdx = 0;
-    while (slotIdx < 128u) {
-        const size_t base = slotIdx * openan1x::AN1xBoard::kVoiceSramSize;
-        if (base + 10u <= sram.size()) {
-            size_t chIdx = 0;
-            while (chIdx < 10u) {
-                namesHash ^= static_cast<uint64_t>(sram[base + chIdx]);
-                namesHash *= 1099511628211ULL;
-                ++chIdx;
-            }
-        }
-        ++slotIdx;
-    }
-    if (namesHash != lastVoiceNamesHash_) {
-        lastVoiceNamesHash_ = namesHash;
+    const uint64_t namesGen = (board_.getVoiceRegionWriteCount() << 1) | (s.romLoaded ? 1ULL : 0ULL);
+    if (namesGen != lastVoiceNamesHash_) {
+        lastVoiceNamesHash_ = namesGen;
         VoiceNameCache cache;
         cache.romLoaded = s.romLoaded;
         int voiceIdx = 0;

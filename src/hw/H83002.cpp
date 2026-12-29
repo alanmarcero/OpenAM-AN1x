@@ -72,9 +72,13 @@ void H83002::reset() {
     sci1RxDelay_ = 0;
     sci1TxDelay_ = 0;
     adcDelay_ = 0;
+    pendingPeriphCycles_ = 0;
+    nextPeriphEventCycles_ = 0;
     prevIrq4_ = false;
+    irqMaybePending_ = true;
 
     pc_ = memRead32(0x000000) & 0x00FFFFFFu;
+    updateNextPeriphEvent();
 }
 
 H83002::State H83002::captureState() const {
@@ -124,10 +128,16 @@ void H83002::restoreState(const State& s) {
     sci1RxDelay_ = s.sci1RxDelay;
     sci1TxDelay_ = s.sci1TxDelay;
     adcDelay_ = s.adcDelay;
+    pendingPeriphCycles_ = 0;
     prevIrq4_ = (s.prevIrq4 != 0);
+    irqMaybePending_ = true;
+    updateNextPeriphEvent();
 }
 
 void H83002::pushSci1RxByte(uint8_t byte) {
+    irqMaybePending_ = true;
+    if (sci1RxDelay_ <= 0)
+        nextPeriphEventCycles_ = 0;
     if (sci1RxCount_ < 256) {
         sci1RxBuf_[sci1RxTail_] = byte;
         sci1RxTail_ = uint8_t(sci1RxTail_ + 1);
@@ -163,7 +173,11 @@ uint8_t H83002::memRead8(uint32_t addr) {
 void H83002::memWrite8(uint32_t addr, uint8_t val) {
     addr &= 0x00FFFFFFu;
     const uint32_t ramOff = addr - fastRamBase_;
-    if (ramOff < fastRamSize_) { fastRam_[ramOff] = val; return; }
+    if (ramOff < fastRamSize_) {
+        fastRam_[ramOff] = val;
+        if (ramOff < fastRamWatchLimit_) ++fastRamLowWriteGen_;
+        return;
+    }
     if (addr >= 0xFFFD10u && addr <= 0xFFFF0Fu) {
         internalRam_[addr - 0xFFFD10u] = val;
         return;
@@ -209,6 +223,7 @@ void H83002::memWrite16(uint32_t addr, uint16_t val) {
     if (fastRamSize_ >= 2u && ramOff <= fastRamSize_ - 2u) {
         const uint16_t be = OPENAN1X_BSWAP16(val);
         std::memcpy(fastRam_ + ramOff, &be, sizeof(be));
+        if (ramOff < fastRamWatchLimit_) ++fastRamLowWriteGen_;
         return;
     }
     const uint32_t iramOff = addr - 0xFFFD10u;
@@ -255,6 +270,7 @@ void H83002::memWrite32(uint32_t addr, uint32_t val) {
     if (fastRamSize_ >= 4u && ramOff <= fastRamSize_ - 4u) {
         const uint32_t be = OPENAN1X_BSWAP32(val);
         std::memcpy(fastRam_ + ramOff, &be, sizeof(be));
+        if (ramOff < fastRamWatchLimit_) ++fastRamLowWriteGen_;
         return;
     }
     const uint32_t iramOff = a - 0xFFFD10u;
@@ -268,6 +284,8 @@ void H83002::memWrite32(uint32_t addr, uint32_t val) {
 }
 
 uint8_t H83002::sfrRead8(uint8_t off) {
+    if (pendingPeriphCycles_ > 0)
+        flushPeripherals();
     // ITU 16-bit register byte reads
     switch (off) {
         case 0x68: return uint8_t(ituTcnt_[0] >> 8);
@@ -327,53 +345,55 @@ uint8_t H83002::sfrRead8(uint8_t off) {
 }
 
 void H83002::sfrWrite8(uint8_t off, uint8_t val) {
+    if (pendingPeriphCycles_ > 0)
+        flushPeripherals();
     uint8_t prev = sfr_[off];
     switch (off) {
         // ITU 16-bit registers
-        case 0x68: ituTcnt_[0] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[0] & 0xFF)); return;
-        case 0x69: ituTcnt_[0] = uint16_t((ituTcnt_[0] & 0xFF00) | val); return;
-        case 0x6A: ituGra_[0]  = uint16_t((uint16_t(val) << 8) | (ituGra_[0]  & 0xFF)); return;
-        case 0x6B: ituGra_[0]  = uint16_t((ituGra_[0]  & 0xFF00) | val); return;
-        case 0x6C: ituGrb_[0]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[0]  & 0xFF)); return;
-        case 0x6D: ituGrb_[0]  = uint16_t((ituGrb_[0]  & 0xFF00) | val); return;
+        case 0x68: ituTcnt_[0] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[0] & 0xFF)); break;
+        case 0x69: ituTcnt_[0] = uint16_t((ituTcnt_[0] & 0xFF00) | val); break;
+        case 0x6A: ituGra_[0]  = uint16_t((uint16_t(val) << 8) | (ituGra_[0]  & 0xFF)); break;
+        case 0x6B: ituGra_[0]  = uint16_t((ituGra_[0]  & 0xFF00) | val); break;
+        case 0x6C: ituGrb_[0]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[0]  & 0xFF)); break;
+        case 0x6D: ituGrb_[0]  = uint16_t((ituGrb_[0]  & 0xFF00) | val); break;
 
-        case 0x72: ituTcnt_[1] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[1] & 0xFF)); return;
-        case 0x73: ituTcnt_[1] = uint16_t((ituTcnt_[1] & 0xFF00) | val); return;
-        case 0x74: ituGra_[1]  = uint16_t((uint16_t(val) << 8) | (ituGra_[1]  & 0xFF)); return;
-        case 0x75: ituGra_[1]  = uint16_t((ituGra_[1]  & 0xFF00) | val); return;
-        case 0x76: ituGrb_[1]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[1]  & 0xFF)); return;
-        case 0x77: ituGrb_[1]  = uint16_t((ituGrb_[1]  & 0xFF00) | val); return;
+        case 0x72: ituTcnt_[1] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[1] & 0xFF)); break;
+        case 0x73: ituTcnt_[1] = uint16_t((ituTcnt_[1] & 0xFF00) | val); break;
+        case 0x74: ituGra_[1]  = uint16_t((uint16_t(val) << 8) | (ituGra_[1]  & 0xFF)); break;
+        case 0x75: ituGra_[1]  = uint16_t((ituGra_[1]  & 0xFF00) | val); break;
+        case 0x76: ituGrb_[1]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[1]  & 0xFF)); break;
+        case 0x77: ituGrb_[1]  = uint16_t((ituGrb_[1]  & 0xFF00) | val); break;
 
-        case 0x7C: ituTcnt_[2] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[2] & 0xFF)); return;
-        case 0x7D: ituTcnt_[2] = uint16_t((ituTcnt_[2] & 0xFF00) | val); return;
-        case 0x7E: ituGra_[2]  = uint16_t((uint16_t(val) << 8) | (ituGra_[2]  & 0xFF)); return;
-        case 0x7F: ituGra_[2]  = uint16_t((ituGra_[2]  & 0xFF00) | val); return;
-        case 0x80: ituGrb_[2]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[2]  & 0xFF)); return;
-        case 0x81: ituGrb_[2]  = uint16_t((ituGrb_[2]  & 0xFF00) | val); return;
+        case 0x7C: ituTcnt_[2] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[2] & 0xFF)); break;
+        case 0x7D: ituTcnt_[2] = uint16_t((ituTcnt_[2] & 0xFF00) | val); break;
+        case 0x7E: ituGra_[2]  = uint16_t((uint16_t(val) << 8) | (ituGra_[2]  & 0xFF)); break;
+        case 0x7F: ituGra_[2]  = uint16_t((ituGra_[2]  & 0xFF00) | val); break;
+        case 0x80: ituGrb_[2]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[2]  & 0xFF)); break;
+        case 0x81: ituGrb_[2]  = uint16_t((ituGrb_[2]  & 0xFF00) | val); break;
 
-        case 0x86: ituTcnt_[3] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[3] & 0xFF)); return;
-        case 0x87: ituTcnt_[3] = uint16_t((ituTcnt_[3] & 0xFF00) | val); return;
-        case 0x88: ituGra_[3]  = uint16_t((uint16_t(val) << 8) | (ituGra_[3]  & 0xFF)); return;
-        case 0x89: ituGra_[3]  = uint16_t((ituGra_[3]  & 0xFF00) | val); return;
-        case 0x8A: ituGrb_[3]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[3]  & 0xFF)); return;
-        case 0x8B: ituGrb_[3]  = uint16_t((ituGrb_[3]  & 0xFF00) | val); return;
+        case 0x86: ituTcnt_[3] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[3] & 0xFF)); break;
+        case 0x87: ituTcnt_[3] = uint16_t((ituTcnt_[3] & 0xFF00) | val); break;
+        case 0x88: ituGra_[3]  = uint16_t((uint16_t(val) << 8) | (ituGra_[3]  & 0xFF)); break;
+        case 0x89: ituGra_[3]  = uint16_t((ituGra_[3]  & 0xFF00) | val); break;
+        case 0x8A: ituGrb_[3]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[3]  & 0xFF)); break;
+        case 0x8B: ituGrb_[3]  = uint16_t((ituGrb_[3]  & 0xFF00) | val); break;
 
-        case 0x96: ituTcnt_[4] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[4] & 0xFF)); return;
-        case 0x97: ituTcnt_[4] = uint16_t((ituTcnt_[4] & 0xFF00) | val); return;
-        case 0x98: ituGra_[4]  = uint16_t((uint16_t(val) << 8) | (ituGra_[4]  & 0xFF)); return;
-        case 0x99: ituGra_[4]  = uint16_t((ituGra_[4]  & 0xFF00) | val); return;
-        case 0x9A: ituGrb_[4]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[4]  & 0xFF)); return;
-        case 0x9B: ituGrb_[4]  = uint16_t((ituGrb_[4]  & 0xFF00) | val); return;
+        case 0x96: ituTcnt_[4] = uint16_t((uint16_t(val) << 8) | (ituTcnt_[4] & 0xFF)); break;
+        case 0x97: ituTcnt_[4] = uint16_t((ituTcnt_[4] & 0xFF00) | val); break;
+        case 0x98: ituGra_[4]  = uint16_t((uint16_t(val) << 8) | (ituGra_[4]  & 0xFF)); break;
+        case 0x99: ituGra_[4]  = uint16_t((ituGra_[4]  & 0xFF00) | val); break;
+        case 0x9A: ituGrb_[4]  = uint16_t((uint16_t(val) << 8) | (ituGrb_[4]  & 0xFF)); break;
+        case 0x9B: ituGrb_[4]  = uint16_t((ituGrb_[4]  & 0xFF00) | val); break;
 
         // ITU TSR write-0-to-clear (bits 7..3 stay 1)
         case 0x67: case 0x71: case 0x7B: case 0x85: case 0x95:
             sfr_[off] = uint8_t((sfr_[off] & (val | 0xF8u)) | 0xF8u);
-            return;
+            break;
 
         // SCI0 SSR write-0-to-clear
         case 0xB4:
             sfr_[0xB4] = uint8_t((sfr_[0xB4] & (val | 0x07u)) | (sfr_[0xB4] & 0x04u));
-            return;
+            break;
 
         // SCI1 TDR write -> transmit MIDI byte
         case 0xBB:
@@ -381,7 +401,7 @@ void H83002::sfrWrite8(uint8_t off, uint8_t val) {
             if (sfr_[0xBA] & 0x20u) { // TE enabled
                 bus_.onSci1TxByte(val);
             }
-            return;
+            break;
 
         // SCI1 SSR write-0-to-clear (clearing TDRE starts TX)
         case 0xBC: {
@@ -391,7 +411,7 @@ void H83002::sfrWrite8(uint8_t off, uint8_t val) {
                 sfr_[0xBC] &= ~0x84u; // clear TDRE and TEND while shifting out
                 sci1TxDelay_ = 5120; // ~320 us at 16 MHz (31,250 bps, 10 bits)
             }
-            return;
+            break;
         }
 
         // GPIO Ports
@@ -399,7 +419,7 @@ void H83002::sfrWrite8(uint8_t off, uint8_t val) {
             sfr_[off] = val;
             bus_.onPortWrite(off, val, prev);
             refreshIrq4();
-            return;
+            break;
 
         // A/D Control/Status (0xFFE8)
         case 0xE8: {
@@ -410,21 +430,25 @@ void H83002::sfrWrite8(uint8_t off, uint8_t val) {
                 // Perform conversion promptly so polling loops (0x001B00 / 0x001B62) never stall
                 runAdcConversion();
             }
-            return;
+            break;
         }
 
         // ISR (0xFFF6): write-0-to-clear
         case 0xF6:
             sfr_[0xF6] = uint8_t(prev & val);
-            return;
+            break;
 
         default:
             sfr_[off] = val;
-            return;
+            break;
     }
+    irqMaybePending_ = true;
+    updateNextPeriphEvent();
 }
 
 uint16_t H83002::sfrRead16(uint8_t off) {
+    if (pendingPeriphCycles_ > 0)
+        flushPeripherals();
     switch (off) {
         case 0x68: return ituTcnt_[0];
         case 0x6A: return ituGra_[0];
@@ -450,27 +474,31 @@ uint16_t H83002::sfrRead16(uint8_t off) {
 }
 
 void H83002::sfrWrite16(uint8_t off, uint16_t val) {
+    if (pendingPeriphCycles_ > 0)
+        flushPeripherals();
     switch (off) {
-        case 0x68: ituTcnt_[0] = val; return;
-        case 0x6A: ituGra_[0]  = val; return;
-        case 0x6C: ituGrb_[0]  = val; return;
-        case 0x72: ituTcnt_[1] = val; return;
-        case 0x74: ituGra_[1]  = val; return;
-        case 0x76: ituGrb_[1]  = val; return;
-        case 0x7C: ituTcnt_[2] = val; return;
-        case 0x7E: ituGra_[2]  = val; return;
-        case 0x80: ituGrb_[2]  = val; return;
-        case 0x86: ituTcnt_[3] = val; return;
-        case 0x88: ituGra_[3]  = val; return;
-        case 0x8A: ituGrb_[3]  = val; return;
-        case 0x96: ituTcnt_[4] = val; return;
-        case 0x98: ituGra_[4]  = val; return;
-        case 0x9A: ituGrb_[4]  = val; return;
+        case 0x68: ituTcnt_[0] = val; break;
+        case 0x6A: ituGra_[0]  = val; break;
+        case 0x6C: ituGrb_[0]  = val; break;
+        case 0x72: ituTcnt_[1] = val; break;
+        case 0x74: ituGra_[1]  = val; break;
+        case 0x76: ituGrb_[1]  = val; break;
+        case 0x7C: ituTcnt_[2] = val; break;
+        case 0x7E: ituGra_[2]  = val; break;
+        case 0x80: ituGrb_[2]  = val; break;
+        case 0x86: ituTcnt_[3] = val; break;
+        case 0x88: ituGra_[3]  = val; break;
+        case 0x8A: ituGrb_[3]  = val; break;
+        case 0x96: ituTcnt_[4] = val; break;
+        case 0x98: ituGra_[4]  = val; break;
+        case 0x9A: ituGrb_[4]  = val; break;
         default:
             sfrWrite8(off, uint8_t(val >> 8));
             sfrWrite8(uint8_t(off + 1), uint8_t(val & 0xFF));
             return;
     }
+    irqMaybePending_ = true;
+    updateNextPeriphEvent();
 }
 
 void H83002::runAdcConversion() {
@@ -559,9 +587,12 @@ void H83002::tickPeripherals(int cycles) {
             hitO = (cur + dB >= 0x10000u);
         }
 
-        if (hitA) sfr_[kItuTsr[ch]] |= 0x01u;
-        if (hitB) sfr_[kItuTsr[ch]] |= 0x02u;
-        if (hitO) sfr_[kItuTsr[ch]] |= 0x04u;
+        if (hitA || hitB || hitO) {
+            if (hitA) sfr_[kItuTsr[ch]] |= 0x01u;
+            if (hitB) sfr_[kItuTsr[ch]] |= 0x02u;
+            if (hitO) sfr_[kItuTsr[ch]] |= 0x04u;
+            irqMaybePending_ = true;
+        }
         ituTcnt_[ch] = uint16_t(next & 0xFFFFu);
     }
 
@@ -571,6 +602,7 @@ void H83002::tickPeripherals(int cycles) {
         if (sci1TxDelay_ <= 0) {
             sci1TxDelay_ = 0;
             sfr_[0xBC] |= 0x84u; // TDRE=1, TEND=1
+            irqMaybePending_ = true;
         }
     }
     if (sci1RxDelay_ > 0) {
@@ -583,6 +615,7 @@ void H83002::tickPeripherals(int cycles) {
             --sci1RxCount_;
             sfr_[0xBC] |= 0x40u; // RDRF=1
             sci1RxDelay_ = 5120; // ~320 us MIDI byte spacing
+            irqMaybePending_ = true;
         }
     }
 
@@ -591,9 +624,52 @@ void H83002::tickPeripherals(int cycles) {
     if ((sfr_[0xF4] & 0x10u) != 0) {
         if (irq4Now && !prevIrq4_) {
             sfr_[0xF6] |= 0x10u;
+            irqMaybePending_ = true;
         }
     }
     prevIrq4_ = irq4Now;
+}
+
+void H83002::updateNextPeriphEvent() noexcept {
+    int64_t nextCyc = 1 << 24;
+    if (sci1RxCount_ > 0 && (sfr_[0xBA] & 0x10u) != 0 && (sfr_[0xBC] & 0x40u) == 0 && sci1RxDelay_ <= 0) {
+        nextPeriphEventCycles_ = 0;
+        return;
+    }
+    if (sci1TxDelay_ > 0)
+        nextCyc = std::min<int64_t>(nextCyc, sci1TxDelay_);
+    if (sci1RxDelay_ > 0)
+        nextCyc = std::min<int64_t>(nextCyc, sci1RxDelay_);
+    if (adcDelay_ > 0)
+        nextCyc = std::min<int64_t>(nextCyc, adcDelay_);
+
+    const uint8_t tstr = sfr_[0x60] & 0x1Fu;
+    if (tstr != 0u) {
+        static constexpr uint8_t kShift[8] = { 0, 1, 2, 3, 9, 9, 9, 9 };
+        for (int ch = 0; ch < 5; ++ch) {
+            if ((tstr & (1u << ch)) == 0u) continue;
+            const uint8_t sh = kShift[sfr_[kItuTcr[ch]] & 0x07u];
+            const uint32_t cur = ituTcnt_[ch];
+            uint32_t dA = (uint32_t(ituGra_[ch]) - cur) & 0xFFFFu;
+            if (dA == 0u) dA = 0x10000u;
+            uint32_t dB = (uint32_t(ituGrb_[ch]) - cur) & 0xFFFFu;
+            if (dB == 0u) dB = 0x10000u;
+            const uint32_t dO = 0x10000u - cur;
+            const uint32_t minTicks = std::min(dA, std::min(dB, dO));
+            const int64_t eventCyc = (int64_t(minTicks) << sh) - int64_t(ituSub_[ch]);
+            nextCyc = std::min<int64_t>(nextCyc, eventCyc);
+        }
+    }
+    nextPeriphEventCycles_ = int(std::clamp<int64_t>(nextCyc, 0, 1 << 24));
+}
+
+void H83002::flushPeripherals() {
+    if (pendingPeriphCycles_ > 0) {
+        const int cyc = pendingPeriphCycles_;
+        pendingPeriphCycles_ = 0;
+        tickPeripherals(cyc);
+    }
+    updateNextPeriphEvent();
 }
 
 bool H83002::canAcceptPriority(int prio) const {
@@ -622,7 +698,7 @@ void H83002::takeInterrupt(int vec) {
 }
 
 bool H83002::checkInterrupts() {
-    if (!canAcceptPriority(1)) return false;
+    if (!canAcceptPriority(1)) { irqMaybePending_ = false; return false; }
     const uint8_t ituPend = ((sfr_[0x66] & sfr_[0x67]) | (sfr_[0x70] & sfr_[0x71]) |
                              (sfr_[0x7A] & sfr_[0x7B]) | (sfr_[0x84] & sfr_[0x85]) |
                              (sfr_[0x94] & sfr_[0x95])) & 0x07u;
@@ -630,9 +706,9 @@ bool H83002::checkInterrupts() {
     const bool sciPend = ((scr1q & 0x40u) && (ssr1q & 0x78u)) || (((scr1q & ssr1q) & 0x84u) != 0);
     const bool adiPend = (sfr_[0xE8] & 0xC0u) == 0xC0u;
     if (!ituPend && !sciPend && !adiPend) {
-        if ((sfr_[0xF5] & 0x10u) == 0) return false;
+        if ((sfr_[0xF5] & 0x10u) == 0) { irqMaybePending_ = false; return false; }
         const bool i4p = ((sfr_[0xF4] & 0x10u) == 0) ? readIrq4() : ((sfr_[0xF6] & 0x10u) != 0);
-        if (!i4p) return false;
+        if (!i4p) { irqMaybePending_ = false; return false; }
     }
 
     uint8_t ipra = sfr_[0xF8];
@@ -690,6 +766,7 @@ bool H83002::checkInterrupts() {
             return true;
         }
     }
+    irqMaybePending_ = false;
     return false;
 }
 
@@ -865,28 +942,84 @@ void H83002::execBitMemOp(uint32_t addr, uint8_t b2, uint8_t b3) {
 // -----------------------------------------------------------------------------
 
 int H83002::runCycles(int cycles) {
-    irq4Cached_ = bus_.isIrq4Asserted();
+    if (!batchPeripherals) {
+        if (pendingPeriphCycles_ > 0)
+            flushPeripherals();
+        useCachedIrq4_ = false;
+        int ran = 0;
+        while (ran < cycles)
+            ran += step();
+        return ran;
+    }
+    const bool irq4Now = bus_.isIrq4Asserted();
+    if (irq4Now || irq4Now != irq4Cached_ || irq4Now != prevIrq4_) {
+        irqMaybePending_ = true;
+        if ((sfr_[0xF4] & 0x10u) != 0 && irq4Now != prevIrq4_)
+            nextPeriphEventCycles_ = 0;
+    }
+    irq4Cached_ = irq4Now;
     useCachedIrq4_ = true;
     int ran = 0;
     while (ran < cycles) {
+        const int rem = cycles - ran;
+        if (rem >= 8 && !inhibitIrq_ && irq4Cached_ == prevIrq4_) {
+            int q = 0;
+            if (sleeping_) {
+                q = 8;
+            } else if ((pc_ & 1u) == 0u && pc_ + 1u < fastRomSize_) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, fastRom_ + pc_, sizeof(raw));
+                if (OPENAN1X_BSWAP16(raw) == 0x40FEu)
+                    q = 4;
+            }
+            if (q > 0) {
+                if (pendingPeriphCycles_ > 0)
+                    flushPeripherals();
+                if (irqMaybePending_ && checkInterrupts()) {
+                    totalCycles_ += 16u;
+                    pendingPeriphCycles_ += 16;
+                    if (pendingPeriphCycles_ >= nextPeriphEventCycles_)
+                        flushPeripherals();
+                    ran += 16;
+                    continue;
+                }
+                const int64_t maxSafe = std::min<int64_t>(int64_t(rem) + q, int64_t(nextPeriphEventCycles_) - 1);
+                const int maxIter = (rem + q - 1) / q;
+                const int k = (maxSafe >= q) ? int(std::min<int64_t>(maxIter, maxSafe / q)) : 0;
+                if (k > 1) {
+                    const int adv = k * q;
+                    totalCycles_ += uint64_t(adv);
+                    tickPeripherals(adv);
+                    updateNextPeriphEvent();
+                    ran += adv;
+                    continue;
+                }
+            }
+        }
         ran += step();
     }
+    if (pendingPeriphCycles_ > 0)
+        flushPeripherals();
     useCachedIrq4_ = false;
     return ran;
 }
 
 int H83002::step() {
-    if (!inhibitIrq_ && checkInterrupts()) {
-        int cyc = 16;
+    if (!inhibitIrq_ && (irqMaybePending_ || !useCachedIrq4_) && checkInterrupts()) {
+        constexpr int cyc = 16;
         totalCycles_ += uint64_t(cyc);
-        tickPeripherals(cyc);
+        pendingPeriphCycles_ += cyc;
+        if (!useCachedIrq4_ || pendingPeriphCycles_ >= nextPeriphEventCycles_)
+            flushPeripherals();
         return cyc;
     }
     inhibitIrq_ = false;
     if (sleeping_) {
-        int cyc = 8;
+        constexpr int cyc = 8;
         totalCycles_ += uint64_t(cyc);
-        tickPeripherals(cyc);
+        pendingPeriphCycles_ += cyc;
+        if (!useCachedIrq4_ || pendingPeriphCycles_ >= nextPeriphEventCycles_)
+            flushPeripherals();
         return cyc;
     }
 
@@ -1028,7 +1161,7 @@ int H83002::step() {
                     if (isLdc) { addr = getR32(ra); setR32(ra, (addr + 2u) & 0x00FFFFFFu); }
                     else       { addr = (getR32(ra) - 2u) & 0x00FFFFFFu; setR32(ra, addr); }
                 }
-                if (isLdc) { ccr_ = uint8_t(memRead16(addr) >> 8); inhibitIrq_ = true; }
+                if (isLdc) { ccr_ = uint8_t(memRead16(addr) >> 8); inhibitIrq_ = true; irqMaybePending_ = true; }
                 else       memWrite16(addr, uint16_t((uint16_t(ccr_) << 8) | ccr_));
                 cyc = 6;
             } else {
@@ -1037,11 +1170,11 @@ int H83002::step() {
             break;
 
         case 0x02: setR8(r2, ccr_); break; // STC CCR, Rd
-        case 0x03: ccr_ = getR8(r2); inhibitIrq_ = true; break; // LDC Rs, CCR
-        case 0x04: ccr_ |= b1;       inhibitIrq_ = true; break; // ORC #imm, CCR
-        case 0x05: ccr_ ^= b1;       inhibitIrq_ = true; break; // XORC #imm, CCR
-        case 0x06: ccr_ &= b1;       inhibitIrq_ = true; break; // ANDC #imm, CCR
-        case 0x07: ccr_ = b1;        inhibitIrq_ = true; break; // LDC #imm, CCR
+        case 0x03: ccr_ = getR8(r2); inhibitIrq_ = true; irqMaybePending_ = true; break; // LDC Rs, CCR
+        case 0x04: ccr_ |= b1;       inhibitIrq_ = true; irqMaybePending_ = true; break; // ORC #imm, CCR
+        case 0x05: ccr_ ^= b1;       inhibitIrq_ = true; irqMaybePending_ = true; break; // XORC #imm, CCR
+        case 0x06: ccr_ &= b1;       inhibitIrq_ = true; irqMaybePending_ = true; break; // ANDC #imm, CCR
+        case 0x07: ccr_ = b1;        inhibitIrq_ = true; irqMaybePending_ = true; break; // LDC #imm, CCR
 
         case 0x08: setR8(r2, aluAdd8(getR8(r2), getR8(r1), false)); break; // ADD.B
         case 0x09: setR16(r2, aluAdd16(getR16(r2), getR16(r1))); break; // ADD.W
@@ -1368,6 +1501,7 @@ int H83002::step() {
             uint32_t frame = pop32();
             ccr_ = uint8_t(frame >> 24);
             pc_  = frame & 0x00FFFFFFu;
+            irqMaybePending_ = true;
             cyc = 10;
             break;
         }
@@ -1662,7 +1796,9 @@ int H83002::step() {
     }
 
     totalCycles_ += uint64_t(cyc);
-    tickPeripherals(cyc);
+    pendingPeriphCycles_ += cyc;
+    if (!useCachedIrq4_ || pendingPeriphCycles_ >= nextPeriphEventCycles_)
+        flushPeripherals();
     return cyc;
 }
 

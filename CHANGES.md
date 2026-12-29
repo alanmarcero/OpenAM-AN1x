@@ -1,5 +1,9 @@
 # OpenAM-AN1x changes
 
+## 1.3.0
+- Added a clean-room `x86_64` SSE2/SSE4.1 whole-pass native JIT compiler (`Yss236JitX64`) with 2-chip lockstep packed-double (`__m128d`) execution across both `YSS236-F` (`VOP3`) synthesis DSPs, inline `CTL 0x008C` conditional ALU skip, static `LAT=3` pipeline retirement, and a process-wide refcounted W^X code cache (`0.0` ULP bit-exact parity with the portable C++ interpreter).
+- Shared a single immutable `256 KB` `float` Mask ROM table across all 6 `VOP3` chips (shrinking active table memory from `2.95 MiB` to `256 KB`), added cycle-exact `H8/3002` event-driven peripheral batching and interrupt-dirty gating, shortened post-voice extra-board FX tail hysteresis, and registered `MultiBoardPool` workers with Windows MMCSS `"Pro Audio"`, cutting real-time CPU load by >3x.
+
 ## 1.2.11
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `H8/3002` byte-swapped fast-memory pointers and `VOP3` envelope-rate LUTs, parallelized active multi-board blocks via `MultiBoardPool`, and made `getCurrentProgram` and `getProgramName` lock-free.
 

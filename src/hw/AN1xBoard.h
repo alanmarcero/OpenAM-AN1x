@@ -194,6 +194,7 @@ public:
     static constexpr size_t kSramSize    = 256 * 1024;  // 256 KiB
     static constexpr size_t kFactoryVoicesRomOffset = 0x06CDA0u;
     static constexpr size_t kVoiceSramSize          = 0x0496u;
+    static constexpr size_t kVoicesRegionBytes      = 128u * kVoiceSramSize;
     // AN1x master DSP crystal = 22.5792 MHz / 512 steps = 44,100 Hz
     static constexpr double kInternalSr  = 44100.0;
     static constexpr double kCpuPerSamp  = H83002::kClockHz / kInternalSr; // 362.8118...
@@ -308,15 +309,23 @@ public:
     std::string getLcdText() const { return lcd_.getText(); }
     const AN1xLcd& getLcd() const { return lcd_; }
     const H83002&  getCpu() const { return cpu_; }
+    H83002&        getCpuMutable() { return cpu_; }
     const Vop3Dsp& getVop3(int idx) const { return vop3_[idx & 1]; }
     Vop3Dsp&       getVop3Mutable(int idx) { return vop3_[idx & 1]; }
     const MdspEffects& getMdsp() const { return mdsp_; }
     MdspEffects&       getMdspMutable() { return mdsp_; }
 
     uint8_t readSram(uint32_t offset) const { return sram_[offset & (kSramSize - 1)]; }
-    void    writeSram(uint32_t offset, uint8_t val) { sram_[offset & (kSramSize - 1)] = val; }
+    void    writeSram(uint32_t offset, uint8_t val) {
+        const uint32_t off = offset & (kSramSize - 1);
+        sram_[off] = val;
+        if (off < kVoicesRegionBytes) ++sramVoiceWriteGen_;
+    }
     const std::vector<uint8_t>& getSram() const { return sram_; }
     void    loadSram(const uint8_t* data, size_t len);
+    uint64_t getVoiceRegionWriteCount() const noexcept {
+        return sramVoiceWriteGen_ + cpu_.getFastRamWatchWriteCount();
+    }
 
     // Read live LED matrix state directly from AN1x firmware RAM (0x23C945..0x23C94C)
     uint8_t getLedByte(int col) const { return sram_[0x3C945u + (col & 7)]; }
@@ -414,6 +423,7 @@ private:
     std::array<float, kScopeSize> scopeRing_{};
     int    scopeWriteIdx_ = 0;
     int    fxSyncCounter_ = 0;
+    uint64_t sramVoiceWriteGen_ = 1;
 
     void syncEffectsFromSram();
 };

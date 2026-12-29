@@ -102,6 +102,7 @@ private:
     // Stereo Delay state (up to ~1.48s @ 44.1 kHz)
     std::vector<float> dlyBufL_, dlyBufR_;
     int   dlyWriteIdx_ = 0;
+    int   dlyDirtyCount_ = 0;
     float dlyLpL_ = 0.0f, dlyLpR_ = 0.0f;
 
     // 8-comb + 4-allpass Freeverb-style Stereo Reverb

@@ -867,6 +867,100 @@ int main(int argc, char** argv) {
             std::printf("  Noise-only voice 047: power flatness %.3f over 100..8000 Hz, peak %.3f\n", flatness, peak);
             check(flatness > 0.4 && peak > 0.01 && peak < 0.99, "The Noise mixer input renders white noise");
         }
+
+        // 7. Shared 256 KB float Mask ROM & 0.0 ULP bit-exact Dual-JIT (__m128d) vs Single-JIT vs C++ interpreter parity
+        {
+            AN1xBoard dualJitBoard;
+            dualJitBoard.loadRom(romData.data(), romData.size());
+            dualJitBoard.bootToReady(265000);
+            AN1xBoard singleJitBoard;
+            singleJitBoard.cloneFrom(dualJitBoard);
+            singleJitBoard.getVop3Mutable(0).core.dualJitEnabled = false;
+            singleJitBoard.getVop3Mutable(1).core.dualJitEnabled = false;
+            AN1xBoard cppBoard;
+            cppBoard.cloneFrom(dualJitBoard);
+            cppBoard.getVop3Mutable(0).core.jitEnabled = false;
+            cppBoard.getVop3Mutable(1).core.jitEnabled = false;
+            cppBoard.getCpuMutable().batchPeripherals = false;
+
+            const auto* romPtr0 = dualJitBoard.getVop3(0).core.maskRom.get();
+            const bool sharedRom = (romPtr0 != nullptr)
+                && (dualJitBoard.getVop3(1).core.maskRom.get() == romPtr0)
+                && (singleJitBoard.getVop3(0).core.maskRom.get() == romPtr0)
+                && (cppBoard.getVop3(0).core.maskRom.get() == romPtr0)
+                && (cppBoard.getVop3(1).core.maskRom.get() == romPtr0)
+                && dualJitBoard.getVop3(0).core.ram.empty()
+                && cppBoard.getVop3(0).core.ram.empty();
+            check(sharedRom, "All VOP3 chips across cloned boards share one 256 KB Mask ROM table with zero mutable RAM allocation");
+
+            // Exercise multi-voice Sync/FM + Noise + LFO + Pitch Bend + MDSP FX across 44,100 samples
+            const uint8_t pcSync[2] = { 0xC0, 35 }; // V036 Harmosync
+            dualJitBoard.sendMidiMessage(pcSync, 2);
+            singleJitBoard.sendMidiMessage(pcSync, 2);
+            cppBoard.sendMidiMessage(pcSync, 2);
+            float dl = 0.0f, dr = 0.0f, sl = 0.0f, sr = 0.0f, cl = 0.0f, cr = 0.0f;
+            for (int i = 0; i < 18000; ++i) {
+                dualJitBoard.stepSample48k(dl, dr);
+                singleJitBoard.stepSample48k(sl, sr);
+                cppBoard.stepSample48k(cl, cr);
+            }
+            const uint8_t notes[10] = { 48, 52, 55, 59, 60, 64, 67, 71, 72, 76 };
+            for (uint8_t n : notes) {
+                const uint8_t on[3] = { 0x90, n, 108 };
+                dualJitBoard.sendMidiMessage(on, 3);
+                singleJitBoard.sendMidiMessage(on, 3);
+                cppBoard.sendMidiMessage(on, 3);
+            }
+            const uint8_t pb[3] = { 0xE0, 0x20, 0x54 };
+            const uint8_t mw[3] = { 0xB0, 1, 96 };
+            dualJitBoard.sendMidiMessage(pb, 3); singleJitBoard.sendMidiMessage(pb, 3); cppBoard.sendMidiMessage(pb, 3);
+            dualJitBoard.sendMidiMessage(mw, 3); singleJitBoard.sendMidiMessage(mw, 3); cppBoard.sendMidiMessage(mw, 3);
+
+            double maxDualDiff = 0.0;
+            double maxSingleDiff = 0.0;
+            double maxCoreOutDiff = 0.0;
+            double maxPeak = 0.0;
+            for (int i = 0; i < 44100; ++i) {
+                if (i == 28000) {
+                    for (uint8_t n : notes) {
+                        const uint8_t off[3] = { 0x80, n, 0 };
+                        dualJitBoard.sendMidiMessage(off, 3);
+                        singleJitBoard.sendMidiMessage(off, 3);
+                        cppBoard.sendMidiMessage(off, 3);
+                    }
+                }
+                dualJitBoard.stepSample48k(dl, dr);
+                singleJitBoard.stepSample48k(sl, sr);
+                cppBoard.stepSample48k(cl, cr);
+                maxPeak = std::max(maxPeak, std::max(double(std::fabs(dl)), double(std::fabs(dr))));
+                maxDualDiff = std::max(maxDualDiff,
+                    std::max(double(std::fabs(dl - cl)), double(std::fabs(dr - cr))));
+                maxSingleDiff = std::max(maxSingleDiff,
+                    std::max(double(std::fabs(sl - cl)), double(std::fabs(sr - cr))));
+                for (int chip = 0; chip < 2; ++chip) {
+                    for (int s = 0; s < Yss236Core::SLOTS_IO; ++s) {
+                        maxCoreOutDiff = std::max(maxCoreOutDiff,
+                            std::fabs(dualJitBoard.getVop3(chip).core.out[s] - cppBoard.getVop3(chip).core.out[s]));
+                        maxCoreOutDiff = std::max(maxCoreOutDiff,
+                            std::fabs(singleJitBoard.getVop3(chip).core.out[s] - cppBoard.getVop3(chip).core.out[s]));
+                    }
+                }
+            }
+            const auto stDual = dualJitBoard.getCpu().captureState();
+            const auto stCpp  = cppBoard.getCpu().captureState();
+            const bool cycExact = (stDual.totalCycles == stCpp.totalCycles)
+                               && (stDual.pc == stCpp.pc)
+                               && (stDual.ccr == stCpp.ccr)
+                               && (std::memcmp(stDual.er, stCpp.er, sizeof(stDual.er)) == 0)
+                               && (std::memcmp(stDual.ituTcnt, stCpp.ituTcnt, sizeof(stDual.ituTcnt)) == 0)
+                               && (std::memcmp(stDual.ituSub, stCpp.ituSub, sizeof(stDual.ituSub)) == 0)
+                               && (std::memcmp(stDual.sfr, stCpp.sfr, sizeof(stDual.sfr)) == 0)
+                               && (singleJitBoard.getCpu().getTotalCycles() == stCpp.totalCycles);
+            std::printf("  Dual-JIT+BatchedH8 vs Single-JIT vs Unbatched-C++ 10v 44.1k: peak=%.4f dualDiff=%.9g singleDiff=%.9g coreOutDiff=%.9g h8Exact=%d\n",
+                maxPeak, maxDualDiff, maxSingleDiff, maxCoreOutDiff, cycExact ? 1 : 0);
+            check(maxPeak > 0.05 && maxDualDiff == 0.0 && maxSingleDiff == 0.0 && maxCoreOutDiff == 0.0 && cycExact,
+                  "Batched H83002 + 2-chip packed Dual-JIT, Single-JIT, and unbatched C++ match bit-for-bit (0.0 ULP & exact H8 state)");
+        }
     }
 
     std::printf("\n=== Summary:%s (%d failures) ===\n", gFails == 0 ? "ALL PASSED" : "FAILED", gFails);

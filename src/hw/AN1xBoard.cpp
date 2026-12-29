@@ -10,7 +10,7 @@ AN1xBoard::AN1xBoard()
     : rom_(kRomSize, 0xFF),
       sram_(kSramSize, 0x00),
       cpu_(*this) {
-    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize));
+    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize), uint32_t(kVoicesRegionBytes));
     // Initialize authentic 10-bit ADC resting states (verified against AN1x ROM 0x001B92..0x003394)
     adcValues_.fill(512);
     adcValues_[int(AdcChannel::RibbonZ)]    = 0;    // Ribbon untouched
@@ -54,9 +54,10 @@ bool AN1xBoard::loadRom(const uint8_t* data, size_t size) {
         std::memcpy(rom_.data(), data, kRomSize);
     }
 
-    // Reconstruct the AN1x 1 Mbit VOP3 Table Mask ROM from CPU ROM @ 0x0E496C
-    vop3_[0].loadAn1xMaskRomFromCpuRom(rom_.data(), rom_.size());
-    vop3_[1].loadAn1xMaskRomFromCpuRom(rom_.data(), rom_.size());
+    // Reconstruct the AN1x 1 Mbit VOP3 Table Mask ROM once and share across all VOP3 chips
+    auto maskRom = Vop3Dsp::buildAn1xMaskRom(rom_.data(), rom_.size());
+    vop3_[0].setMaskRom(maskRom);
+    vop3_[1].setMaskRom(std::move(maskRom));
 
     romLoaded_ = true;
     reset(false);
@@ -65,6 +66,7 @@ bool AN1xBoard::loadRom(const uint8_t* data, size_t size) {
 
 void AN1xBoard::reset(bool preserveNvram) {
     if (!preserveNvram) {
+        ++sramVoiceWriteGen_;
         std::fill(sram_.begin(), sram_.end(), 0);
         // Populate battery-backed SRAM identically to AN1x Factory Set (ROM 0x00B9E6 + 0x00BC7A):
         //   0x200000..0x224AFF: 128 Factory Voices (128 * 0x0496 from ROM 0x06CDA0)
@@ -379,6 +381,7 @@ void AN1xBoard::loadSram(const uint8_t* data, size_t len) {
     if (!data) return;
     size_t n = std::min(len, kSramSize);
     std::memcpy(sram_.data(), data, n);
+    ++sramVoiceWriteGen_;
 }
 
 int AN1xBoard::getCurrentVoiceNumber() const {
@@ -554,8 +557,12 @@ void AN1xBoard::stepSample48k(float& outL, float& outR) {
         cpuCycleAccum_ -= double(cpu_.runCycles(cycToRun));
 
     // Run both YSS236-F ("VOP3") synthesis DSP chips (Voices 0..4 and Voices 5..9)
-    if (vop3_[0].isRunning()) vop3_[0].runSample();
-    if (vop3_[1].isRunning()) vop3_[1].runSample();
+    if (vop3_[0].isRunning() && vop3_[1].isRunning()) {
+        Vop3Dsp::runDualSample(vop3_[0], vop3_[1]);
+    } else {
+        if (vop3_[0].isRunning()) vop3_[0].runSample();
+        if (vop3_[1].isRunning()) vop3_[1].runSample();
+    }
 
     // Mix VOP3 #1 & VOP3 #2 serial TDM voice output slots into stereo bus:
     //   out[0]  = Voice 0 (m[03] from st=1FB)
@@ -713,7 +720,9 @@ uint8_t AN1xBoard::read8(uint32_t addr) {
 void AN1xBoard::write8(uint32_t addr, uint8_t val) {
     addr &= 0x00FFFFFFu;
     if (addr >= 0x200000u && addr < 0x240000u) {
-        sram_[addr - 0x200000u] = val;
+        const uint32_t off = addr - 0x200000u;
+        sram_[off] = val;
+        if (off < kVoicesRegionBytes) ++sramVoiceWriteGen_;
         return;
     }
     if (addr >= 0x400000u && addr < 0x400040u) {
@@ -746,6 +755,7 @@ void AN1xBoard::write16(uint32_t addr, uint16_t val) {
         uint32_t off = addr - 0x200000u;
         sram_[off]     = uint8_t(val >> 8);
         sram_[off + 1] = uint8_t(val & 0xFFu);
+        if (off < kVoicesRegionBytes) ++sramVoiceWriteGen_;
         return;
     }
     if (addr >= 0x440000u && addr < 0x440100u) {
@@ -806,7 +816,7 @@ void AN1xBoard::cloneFrom(const AN1xBoard& src) {
     rom_ = src.rom_;
     sram_ = src.sram_;
     romLoaded_ = src.romLoaded_;
-    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize));
+    cpu_.setFastMemory(rom_.data(), uint32_t(kRomSize), sram_.data(), 0x200000u, uint32_t(kSramSize), uint32_t(kVoicesRegionBytes));
     auto cpuState = src.cpu_.captureState();
     cpuState.sci1RxHead = 0;
     cpuState.sci1RxTail = 0;

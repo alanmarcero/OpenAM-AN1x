@@ -33,6 +33,7 @@ void Vop3Dsp::reset(bool keepMaskRom) {
     select_ = 0;
     std::memset(lfoReg_, 0, sizeof(lfoReg_));
     std::memset(lfoDc_, 0, sizeof(lfoDc_));
+    std::fill(std::begin(lfoSlewK_), std::end(lfoSlewK_), 1.0);
     std::memset(phase_, 0, sizeof(phase_));
     std::memset(hold_, 0, sizeof(hold_));
     rnd_ = 1;
@@ -48,7 +49,7 @@ void Vop3Dsp::reset(bool keepMaskRom) {
     writeCount_ = 0;
 }
 
-bool Vop3Dsp::loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize) {
+std::shared_ptr<const Yss236Core::MaskRomTable> Vop3Dsp::buildAn1xMaskRom(const uint8_t* cpuRom, size_t cpuRomSize) {
     // AN1x v1.04 CPU ROM contains a big-endian copy of the VOP3 table ROM at 0x0E496C:
     //   +0x0000 (4096 words): exp table           -> Mask ROM 0x0000..0x0FFF
     //   +0x1000 (  16 words): pow2 (single)       -> Mask ROM 0x1000..0x101F (each doubled)
@@ -58,7 +59,7 @@ bool Vop3Dsp::loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize
     constexpr size_t kBase = 0x0E496Cu;
     constexpr size_t kCpuTableWords = 0x5011u;
     if (!cpuRom || cpuRomSize < kBase + kCpuTableWords * 2u) {
-        return false;
+        return nullptr;
     }
 
     auto readWord = [&](size_t wordIdx) -> int16_t {
@@ -68,35 +69,36 @@ bool Vop3Dsp::loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize
     };
 
     // AN1x Mask ROM (reg 0x05 = 0x0002) stores 16-bit signed words in full VOP3 register units
-    // (RANGE = 128.0 => word / 256.0, matching exp * pow2 = 2^(pitch) at 44,100 Hz).
+    // (RANGE = 128.0 => word / 256.0 = int16_t * 2^-8, exact in IEEE-754 float).
     constexpr double kRamScale = Yss236Core::RANGE / 32768.0;
 
-    std::fill(core.ram.begin(), core.ram.end(), 0.0);
+    auto tbl = std::make_shared<Yss236Core::MaskRomTable>();
+    tbl->fill(0.0f);
 
     // 0x0000..0x0FFF: exp (4096 words)
     for (int i = 0; i < 4096; ++i) {
-        core.ram[i] = double(readWord(size_t(i))) * kRamScale;
+        (*tbl)[size_t(i)] = float(double(readWord(size_t(i))) * kRamScale);
     }
     // 0x1000..0x101F: pow2 (16 words, each stored twice)
     for (int i = 0; i < 16; ++i) {
-        double v = double(readWord(size_t(0x1000 + i))) * kRamScale;
-        core.ram[0x1000 + i * 2]     = v;
-        core.ram[0x1000 + i * 2 + 1] = v;
+        float v = float(double(readWord(size_t(0x1000 + i))) * kRamScale);
+        (*tbl)[size_t(0x1000 + i * 2)]     = v;
+        (*tbl)[size_t(0x1000 + i * 2 + 1)] = v;
     }
     // 0x1020..0x301F: decay (8192 words)
     for (int i = 0; i < 8192; ++i) {
-        core.ram[0x1020 + i] = double(readWord(size_t(0x1010 + i))) * kRamScale;
+        (*tbl)[size_t(0x1020 + i)] = float(double(readWord(size_t(0x1010 + i))) * kRamScale);
     }
     // 0x3020..0x401F: sine (4096 words)
     for (int i = 0; i < 4096; ++i) {
-        core.ram[0x3020 + i] = double(readWord(size_t(0x3010 + i))) * kRamScale;
+        (*tbl)[size_t(0x3020 + i)] = float(double(readWord(size_t(0x3010 + i))) * kRamScale);
     }
     // 0x4020..0x5020: primary soft clipper (4097 words, peak +-18022)
     double baseClip[4097];
     for (int i = 0; i < 4097; ++i) {
         double raw = double(readWord(size_t(0x4010 + i)));
         baseClip[i] = raw;
-        core.ram[0x4020 + i] = raw * kRamScale;
+        (*tbl)[size_t(0x4020 + i)] = float(raw * kRamScale);
     }
     // 0x5021..0xF02B: 10 additional scaled soft clippers (4097 words each)
     static constexpr double kClipPeaks[10] = {
@@ -109,9 +111,20 @@ bool Vop3Dsp::loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize
         for (int i = 0; i < 4097; ++i) {
             double w = std::round(baseClip[i] * scale);
             w = std::clamp(w, -32768.0, 32767.0);
-            core.ram[dstBase + i] = w * kRamScale;
+            (*tbl)[size_t(dstBase + i)] = float(w * kRamScale);
         }
     }
+    return tbl;
+}
+
+void Vop3Dsp::setMaskRom(std::shared_ptr<const Yss236Core::MaskRomTable> rom) {
+    core.setMaskRom(std::move(rom));
+}
+
+bool Vop3Dsp::loadAn1xMaskRomFromCpuRom(const uint8_t* cpuRom, size_t cpuRomSize) {
+    auto rom = buildAn1xMaskRom(cpuRom, cpuRomSize);
+    if (!rom) return false;
+    setMaskRom(std::move(rom));
     return true;
 }
 
@@ -171,6 +184,8 @@ void Vop3Dsp::writeReg(uint32_t reg, uint16_t v) {
         case LFO_REG28: case LFO_SLEW: case LFO_MODE: {
             int idx = step & (Yss236Core::LFOS - 1);
             lfoReg_[idx][reg - LFO_SPEED] = v;
+            if (reg == LFO_SLEW)
+                lfoSlewK_[idx] = 1.0 / (1.0 + double(v) * 0.5);
             // If instant jump (slew == 0) on a DC/pitch channel, latch immediately
             if (reg == LFO_DIRECTION && lfoReg_[idx][LFO_MODE - LFO_SPEED] == 0 && lfoReg_[idx][LFO_SLEW - LFO_SPEED] == 0) {
                 lfoDc_[idx] = double(int16_t(v)) * (Yss236Core::RANGE / 32768.0);
@@ -270,7 +285,7 @@ float Vop3Dsp::evalLfo(int n) const {
     return v * (float(reg[2]) * (1.0f / 32768.0f));
 }
 
-void Vop3Dsp::runSample() {
+void Vop3Dsp::prepareSampleInputs() {
     for (int n = 0; n < 16; ++n) {
         Eg& g = eg_[n];
         if (g.rate && g.rate != 255) {
@@ -307,8 +322,7 @@ void Vop3Dsp::runSample() {
                 lfoDc_[n] = target;
             } else {
                 // Smooth exponential portamento toward target
-                double k = 1.0 / (1.0 + double(slew) * 0.5);
-                lfoDc_[n] += (target - lfoDc_[n]) * k;
+                lfoDc_[n] += (target - lfoDc_[n]) * lfoSlewK_[n];
                 if (std::abs(lfoDc_[n]) < 1.0e-24)
                     lfoDc_[n] = 0.0;
             }
@@ -321,8 +335,17 @@ void Vop3Dsp::runSample() {
         const int i = ch++;
         return (lfoReg_[i][1] & 0x0400u) ? (rawLfo[size_t(i)] + rawLfo[size_t((i - 1) & 15)]) : rawLfo[size_t(i)];
     });
+}
 
+void Vop3Dsp::runSample() {
+    prepareSampleInputs();
     core.pass();
+}
+
+void Vop3Dsp::runDualSample(Vop3Dsp& v0, Vop3Dsp& v1) {
+    v0.prepareSampleInputs();
+    v1.prepareSampleInputs();
+    Yss236Core::passDual(v0.core, v1.core);
 }
 
 } // namespace openan1x

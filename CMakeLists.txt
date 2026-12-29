@@ -30,6 +30,7 @@ include(CTest)
 set(AN1X_HW_SOURCES
     src/hw/H83002.cpp
     src/hw/Vop3Dsp.cpp
+    src/hw/Yss236JitX64.cpp
     src/hw/MdspEffects.cpp
     src/hw/AN1xBoard.cpp
 )
@@ -134,6 +135,7 @@ if(OPENAN1X_BUILD_PLUGIN)
             OpenAN1xPresets
             juce::juce_audio_utils
             juce::juce_gui_extra
+            $<$<PLATFORM_ID:Windows>:avrt>
         PUBLIC
             juce::juce_recommended_config_flags)
     if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -168,7 +170,8 @@ if(OPENAN1X_BUILD_PLUGIN)
             OpenAN1xPresets
             juce::juce_audio_utils
             juce::juce_gui_extra
-            juce::juce_recommended_config_flags)
+            juce::juce_recommended_config_flags
+            $<$<PLATFORM_ID:Windows>:avrt>)
         if(MSVC)
             target_link_options(OpenAN1xShot PRIVATE /STACK:16777216)
         endif()
