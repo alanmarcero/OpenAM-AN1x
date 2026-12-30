@@ -1,5 +1,8 @@
 # OpenAM-AN1x changes
 
+## 1.3.1
+- Added interactive MIDI Learn across all parameters with top-level `MIDI Learn` and `MIDI Unlearn (CC N)` context-menu actions, a floating editor learn/learned banner with Esc/click cancellation, live hover-bar learn status, DAW transport-stop CC 120-127 learn guarding, and priority CC 0-119 routing (including CC 64) with immediate DSP and UI sync.
+
 ## 1.3.0
 - Added a clean-room `x86_64` SSE2/SSE4.1 whole-pass native JIT compiler (`Yss236JitX64`) with 2-chip lockstep packed-double (`__m128d`) execution across both `YSS236-F` (`VOP3`) synthesis DSPs, inline `CTL 0x008C` conditional ALU skip, static `LAT=3` pipeline retirement, and a process-wide refcounted W^X code cache (`0.0` ULP bit-exact parity with the portable C++ interpreter).
 - Shared a single immutable `256 KB` `float` Mask ROM table across all 6 `VOP3` chips (shrinking active table memory from `2.95 MiB` to `256 KB`), added cycle-exact `H8/3002` event-driven peripheral batching and interrupt-dirty gating, shortened post-voice extra-board FX tail hysteresis, and registered `MultiBoardPool` workers with Windows MMCSS `"Pro Audio"`, cutting real-time CPU load by >3x.

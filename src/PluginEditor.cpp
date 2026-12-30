@@ -860,12 +860,9 @@ juce::PopupMenu::Options An1xPanel::makePatchBrowserOptions(juce::Component* tar
 }
 
 void An1xPanel::openUnisonModelMenu() {
-    auto* modelParam = dynamic_cast<juce::AudioParameterChoice*>(processor_.apvts.getParameter("openam_unison_model"));
-    auto* bodyParam = processor_.apvts.getParameter("openam_unison_body");
-    auto* vintParam = processor_.apvts.getParameter("openam_unison_vintage");
-    const int curModel = modelParam != nullptr ? modelParam->getIndex() : unisonModel_;
-    const bool bodyOn = bodyParam == nullptr || bodyParam->getValue() > 0.5f;
-    const bool vintOn = vintParam == nullptr || vintParam->getValue() > 0.5f;
+    const int curModel = std::clamp(int(std::lround(processor_.midiCc().valueFor("openam_unison_model"))), 0, 2);
+    const bool bodyOn = processor_.midiCc().valueFor("openam_unison_body") > 0.5f;
+    const bool vintOn = processor_.midiCc().valueFor("openam_unison_vintage") > 0.5f;
 
     juce::PopupMenu menu;
     menu.setLookAndFeel(&lookAndFeel_);
@@ -2393,6 +2390,8 @@ OpenAN1xEditor::OpenAN1xEditor(OpenAN1xProcessor& proc)
 
     panel_.onHoverInfo = [this](const juce::String& name, const juce::String& val,
                                 int cc, bool locked, bool learning, const juce::String& desc) {
+        if (processor_.midiCc().isLearning())
+            return;
         if (name.isEmpty()) hoverBar_.clearInfo();
         else hoverBar_.setInfo(name, val, cc, locked, learning, desc);
     };
@@ -2526,6 +2525,16 @@ void OpenAN1xEditor::resized() {
 
 void OpenAN1xEditor::syncFromProcessor() {
     panel_.syncFromProcessor();
+    const bool isLearning = processor_.midiCc().isLearning();
+    if (isLearning) {
+        hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        wasLearningHover_ = true;
+    }
+    if (!isLearning && wasLearningHover_) {
+        wasLearningHover_ = false;
+        hoverBar_.clearInfo();
+    }
     if (!suiteToolbar_) return;
     const auto st = processor_.getUiSnapshot();
     const auto& ext = processor_.getExtendedSettings();
@@ -2763,6 +2772,11 @@ bool OpenAN1xEditor::keyPressed(const juce::KeyPress& key) {
     const bool textInputActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
+        if (processor_.midiCc().isLearning()) {
+            processor_.midiCc().cancelLearn();
+            syncFromProcessor();
+            return true;
+        }
         if (browserOpen) {
             setBrowserOverlayVisible(false);
             return true;

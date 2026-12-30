@@ -1280,6 +1280,64 @@ static void verifyHardwareAndUiContracts(OpenAN1xProcessor& proc, OpenAN1xEditor
         }
         check(verOk, "HoverInfoBar displays JucePlugin_VersionString and supports setVersionText");
     }
+
+    // 18. Interactive MIDI Learn: CC 120-123 guard, CC 64 capture through processBlock, host notify, unlearn, banner & Esc priority
+    {
+        auto& cc = proc.midiCc();
+        cc.cancelLearn();
+        cc.assignCc("knob_1", -1);
+        cc.assignCc("master_volume", -1);
+        const int baseChildren = ed.getNumChildComponents();
+
+        cc.startLearn("knob_1", &ed.panel());
+        ed.syncFromProcessor();
+        const bool armedOk = cc.isLearning()
+            && cc.isLearning("knob_1")
+            && cc.learningParamId() == "knob_1"
+            && cc.learningDisplayName() == "Control Knob 1"
+            && ed.getNumChildComponents() == baseChildren + 1;
+
+        juce::AudioBuffer<float> buf(2, 64);
+        juce::MidiBuffer midi;
+        for (int modeCc : { 120, 121, 123 }) {
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, modeCc, 0), 0);
+            buf.clear();
+            proc.processBlock(buf, midi);
+        }
+        const bool modeCcIgnored = cc.isLearning("knob_1") && cc.assignment("knob_1") == -1;
+
+        midi.clear();
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 96), 0);
+        buf.clear();
+        proc.processBlock(buf, midi);
+        const float expectedVal = 96.0f / 127.0f;
+        const bool capturedCc64 = !cc.isLearning()
+            && cc.assignment("knob_1") == 64
+            && cc.hasMapping(64)
+            && std::fabs(cc.valueFor("knob_1") - expectedVal) < 0.02f;
+        const bool hostNotifiedOnce = cc.flushHostNotification() && !cc.flushHostNotification();
+
+        cc.assignCc("knob_1", -1);
+        const bool unlearned = cc.assignment("knob_1") == -1 && !cc.hasMapping(64);
+        cc.cancelLearn();
+
+        // Esc cancels active MIDI Learn BEFORE closing overlays and detaches LearnBanner cleanly.
+        ed.setBrowserOverlayVisible(true);
+        const int childrenWithOverlay = ed.getNumChildComponents();
+        cc.startLearn("master_volume", &ed.panel());
+        const bool bannerAttached = ed.getNumChildComponents() == childrenWithOverlay + 1;
+        const bool escHandledLearn = ed.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        const bool cancelledWithoutClosingOverlay = !cc.isLearning()
+            && ed.getNumChildComponents() == childrenWithOverlay;
+        ed.setBrowserOverlayVisible(false);
+        cc.resetParamToDefault("knob_1");
+        cc.resetParamToDefault("master_volume");
+        ed.syncFromProcessor();
+        check(armedOk && modeCcIgnored && capturedCc64 && hostNotifiedOnce && unlearned
+                  && bannerAttached && escHandledLearn && cancelledWithoutClosingOverlay,
+              "Interactive MIDI Learn guards CC 120-123, captures CC 64 in processBlock, applies value, notifies host, unlearns, and cancels banner on Esc");
+    }
 }
 
 static void verifyLayoutInvariants(OpenAN1xEditor& ed) {

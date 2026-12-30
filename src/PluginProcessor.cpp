@@ -884,58 +884,61 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const auto rt = rtSettings_.read();
     drainUiCommandsLocked();
 
-    const float masterGain = MidiCcMapping::valueForEntry(ccMasterGain_);
-    const bool  fxEnabled  = MidiCcMapping::valueForEntry(ccFxEnabled_) > 0.5f;
-    board_.setMasterGain(masterGain);
-    board_.setEffectsEnabled(fxEnabled);
-    std::for_each(extraBoards_.begin(), extraBoards_.end(), [masterGain, fxEnabled](auto& b) {
-        if (!b) return;
-        b->setMasterGain(masterGain);
-        b->setEffectsEnabled(fxEnabled);
-    });
+    auto syncMappedParamsLocked = [&]() {
+        const float masterGain = MidiCcMapping::valueForEntry(ccMasterGain_);
+        const bool  fxEnabled  = MidiCcMapping::valueForEntry(ccFxEnabled_) > 0.5f;
+        board_.setMasterGain(masterGain);
+        board_.setEffectsEnabled(fxEnabled);
+        std::for_each(extraBoards_.begin(), extraBoards_.end(), [masterGain, fxEnabled](auto& b) {
+            if (!b) return;
+            b->setMasterGain(masterGain);
+            b->setEffectsEnabled(fxEnabled);
+        });
 
-    // Zero-allocation APVTS knob + performance sync (O(1) MidiCc entry reads)
-    bool knobChanged = false;
-    std::array<int, 8> knobIndices{};
-    std::iota(knobIndices.begin(), knobIndices.end(), 0);
-    std::for_each(knobIndices.begin(), knobIndices.end(), [&](int i) {
-        const float v = MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]);
-        if (std::fabs(v - lastKnobSent_[static_cast<size_t>(i)]) <= 0.002f) return;
-        lastKnobSent_[static_cast<size_t>(i)] = v;
-        board_.setKnob(i, v);
-        std::for_each(extraBoards_.begin(), extraBoards_.end(), [i, v](auto& b) {
-            if (b && b->isRomLoaded()) b->setKnob(i, v);
+        // Zero-allocation APVTS knob + performance sync (O(1) MidiCc entry reads)
+        bool knobChanged = false;
+        std::array<int, 8> knobIndices{};
+        std::iota(knobIndices.begin(), knobIndices.end(), 0);
+        std::for_each(knobIndices.begin(), knobIndices.end(), [&](int i) {
+            const float v = MidiCcMapping::valueForEntry(ccKnobs_[static_cast<size_t>(i)]);
+            if (std::fabs(v - lastKnobSent_[static_cast<size_t>(i)]) <= 0.002f) return;
+            lastKnobSent_[static_cast<size_t>(i)] = v;
+            board_.setKnob(i, v);
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [i, v](auto& b) {
+                if (b && b->isRomLoaded()) b->setKnob(i, v);
+            });
+            knobChanged = true;
         });
-        knobChanged = true;
-    });
-    if (knobChanged) markExtraSyncLocked(80.0);
+        if (knobChanged) markExtraSyncLocked(80.0);
 
-    const float modV = MidiCcMapping::valueForEntry(ccModWheel_);
-    if (std::fabs(modV - lastModWheelSent_) > 0.002f) {
-        lastModWheelSent_ = modV;
-        modWheelUi_ = modV;
-        board_.setModWheel(modV);
-        const uint8_t mw[3] = { 0xB0u, 1u, static_cast<uint8_t>(std::clamp(int(std::lround(modV * 127.0f)), 0, 127)) };
-        board_.sendMidiMessage(mw, 3);
-        std::for_each(extraBoards_.begin(), extraBoards_.end(), [modV](auto& b) {
-            if (b && b->isRomLoaded()) b->setModWheel(modV);
-        });
-        broadcastMidiToExtrasLocked(mw, 3, 80.0);
-    }
-    const float ribX = MidiCcMapping::valueForEntry(ccRibbonX_);
-    const float ribZ = MidiCcMapping::valueForEntry(ccRibbonZ_);
-    if (std::fabs(ribX - lastRibbonXSent_) > 0.002f || std::fabs(ribZ - lastRibbonZSent_) > 0.002f) {
-        lastRibbonXSent_ = ribX;
-        lastRibbonZSent_ = ribZ;
-        ribbonXUi_ = ribX;
-        ribbonZUi_ = ribZ;
-        ribbonTouchedUi_ = (ribZ > 0.01f);
-        board_.setRibbon(ribX, ribZ, ribbonTouchedUi_);
-        std::for_each(extraBoards_.begin(), extraBoards_.end(), [ribX, ribZ, t = ribbonTouchedUi_](auto& b) {
-            if (b && b->isRomLoaded()) b->setRibbon(ribX, ribZ, t);
-        });
-        markExtraSyncLocked(80.0);
-    }
+        const float modV = MidiCcMapping::valueForEntry(ccModWheel_);
+        if (std::fabs(modV - lastModWheelSent_) > 0.002f) {
+            lastModWheelSent_ = modV;
+            modWheelUi_ = modV;
+            board_.setModWheel(modV);
+            const uint8_t mw[3] = { 0xB0u, 1u, static_cast<uint8_t>(std::clamp(int(std::lround(modV * 127.0f)), 0, 127)) };
+            board_.sendMidiMessage(mw, 3);
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [modV](auto& b) {
+                if (b && b->isRomLoaded()) b->setModWheel(modV);
+            });
+            broadcastMidiToExtrasLocked(mw, 3, 80.0);
+        }
+        const float ribX = MidiCcMapping::valueForEntry(ccRibbonX_);
+        const float ribZ = MidiCcMapping::valueForEntry(ccRibbonZ_);
+        if (std::fabs(ribX - lastRibbonXSent_) > 0.002f || std::fabs(ribZ - lastRibbonZSent_) > 0.002f) {
+            lastRibbonXSent_ = ribX;
+            lastRibbonZSent_ = ribZ;
+            ribbonXUi_ = ribX;
+            ribbonZUi_ = ribZ;
+            ribbonTouchedUi_ = (ribZ > 0.01f);
+            board_.setRibbon(ribX, ribZ, ribbonTouchedUi_);
+            std::for_each(extraBoards_.begin(), extraBoards_.end(), [ribX, ribZ, t = ribbonTouchedUi_](auto& b) {
+                if (b && b->isRomLoaded()) b->setRibbon(ribX, ribZ, t);
+            });
+            markExtraSyncLocked(80.0);
+        }
+    };
+    syncMappedParamsLocked();
 
     double hostBpm = 120.0;
     bool hostPlaying = false;
@@ -1131,6 +1134,10 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
                 return;
             }
+            if (cc < 120 && midiCc_.applyCc(cc, val)) {
+                syncMappedParamsLocked();
+                return;
+            }
             if (cc == 64) {
                 const int effectiveVal = rt.sustainInverted ? (127 - val) : val;
                 voiceRouter_.setSustainPedal(static_cast<int>(raw[0] & 0x0Fu), effectiveVal >= 64);
@@ -1139,7 +1146,6 @@ void OpenAN1xProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 broadcastMidiToExtrasLocked(sus, 3, 40.0);
                 return;
             }
-            if (midiCc_.applyCc(cc, val)) return;
             if (cc == 1) modWheelUi_ = static_cast<float>(val) / 127.0f;
             board_.sendMidiMessage(raw, static_cast<size_t>(sz));
             broadcastMidiToExtrasLocked(raw, static_cast<size_t>(sz), 40.0);
